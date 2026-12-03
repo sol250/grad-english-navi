@@ -213,7 +213,7 @@ export default function Wizard() {
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col bg-white shadow-sm">
-      <header className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+      <header className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
         <button
           type="button"
           onClick={() => setStep("start")}
@@ -225,28 +225,28 @@ export default function Wizard() {
 
       {step !== "start" && <Progress step={step} />}
 
-      <main className="flex-1 px-5 py-6">
+      <main className="flex-1 px-5 py-5">
         {step === "start" && (
-          <section className="flex flex-col gap-6 pt-6">
+          <section className="flex flex-col gap-4">
             <div>
               <p className="text-sm font-semibold text-blue-700">가천대학교 글로벌캠퍼스 영어 졸업인증</p>
-              <h1 className="mt-2 text-3xl font-bold leading-snug text-slate-900">
+              <h1 className="mt-1.5 text-[26px] font-bold leading-snug text-slate-900">
                 졸업사정 전에,
                 <br />
                 인증을 놓치지 않게
               </h1>
-              <p className="mt-4 leading-relaxed text-slate-600">
+              <p className="mt-2.5 text-[15px] leading-relaxed text-slate-600">
                 학번·학과·졸업 예정 학기만 넣으면
                 <br />
                 내 기준 점수와 인증 일정을 알려드립니다.
               </p>
             </div>
-            <ul className="flex flex-col gap-3 text-sm text-slate-700">
+            <ul className="flex flex-col gap-2.5 rounded-2xl border border-slate-200 px-4 py-3 text-sm text-slate-700">
               <Feature n="1" title="내 기준 확인" body="학번·학과에 맞는 기준 점수" />
               <Feature n="2" title="인증 방법 비교" body="공인시험 · 교내 모의시험 · 대체프로그램" />
-              <Feature n="3" title="내 일정" body="신청 마감부터 인증 기한까지, 이미지로 저장" />
+              <Feature n="3" title="내 일정" body="마감부터 인증 기한까지 · 이미지 저장" />
             </ul>
-            <Notice />
+            <Notice compact />
             <PrimaryButton onClick={() => setStep("input")}>내 기준 확인하기</PrimaryButton>
           </section>
         )}
@@ -918,9 +918,13 @@ export function Timeline({
   );
 }
 
-export function Notice() {
+export function Notice({ compact }: { compact?: boolean }) {
   return (
-    <div className="rounded-2xl border-2 border-amber-400 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900">
+    <div
+      className={`rounded-2xl border-2 border-amber-400 bg-amber-50 text-amber-900 ${
+        compact ? "px-3.5 py-2.5 text-[13px] leading-snug" : "px-4 py-3 text-sm leading-relaxed"
+      }`}
+    >
       <strong className="block font-bold">기준 점수와 시험 일정은 실제와 다를 수 있습니다.</strong>
       <span className="mt-1 block">
         최종 기준과 마감은 학교·학과 공지에서 반드시 확인하세요.
@@ -976,11 +980,11 @@ function Chip({
 
 function Feature({ n, title, body }: { n: string; title: string; body: string }) {
   return (
-    <li className="flex items-start gap-3 rounded-2xl border border-slate-200 p-4">
-      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-bold text-white">
+    <li className="flex items-center gap-3">
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white">
         {n}
       </span>
-      <span>
+      <span className="leading-snug">
         <span className="block font-semibold text-slate-900">{title}</span>
         <span className="text-slate-600">{body}</span>
       </span>
