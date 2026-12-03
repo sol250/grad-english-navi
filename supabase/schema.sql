@@ -119,3 +119,4 @@ create table if not exists usage_events (
 );
 create index if not exists usage_events_visit on usage_events (visit_id, created_at);
 alter table usage_events enable row level security;
+grant all on usage_events to service_role;
