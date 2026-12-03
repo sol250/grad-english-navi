@@ -227,10 +227,20 @@ export default function Wizard() {
 
       <main className="flex-1 px-5 py-5">
         {step === "start" && (
-          <section className="flex flex-col gap-4">
+          <section
+            className="flex flex-col"
+            // 화면이 낮은 폰에서는 촘촘하게, 높은 폰에서는 간격이 자연스럽게 벌어진다.
+            style={{
+              gap: "clamp(1rem, calc(1rem + (100dvh - 600px) * 0.1), 2.75rem)",
+              paddingTop: "clamp(0px, calc((100dvh - 600px) * 0.1), 2.25rem)",
+            }}
+          >
             <div>
               <p className="text-sm font-semibold text-blue-700">가천대학교 글로벌캠퍼스 영어 졸업인증</p>
-              <h1 className="mt-1.5 text-[26px] font-bold leading-snug text-slate-900">
+              <h1
+                className="mt-1.5 font-bold leading-snug text-slate-900"
+                style={{ fontSize: "clamp(26px, calc(26px + (100dvh - 600px) * 0.03), 32px)" }}
+              >
                 졸업사정 전에,
                 <br />
                 인증을 놓치지 않게
@@ -241,7 +251,13 @@ export default function Wizard() {
                 내 기준 점수와 인증 일정을 알려드립니다.
               </p>
             </div>
-            <ul className="flex flex-col gap-2.5 rounded-2xl border border-slate-200 px-4 py-3 text-sm text-slate-700">
+            <ul
+              className="flex flex-col rounded-2xl border border-slate-200 px-4 text-sm text-slate-700"
+              style={{
+                gap: "clamp(0.625rem, calc(0.625rem + (100dvh - 600px) * 0.05), 1.5rem)",
+                paddingBlock: "clamp(0.75rem, calc(0.75rem + (100dvh - 600px) * 0.04), 1.5rem)",
+              }}
+            >
               <Feature n="1" title="내 기준 확인" body="학번·학과에 맞는 기준 점수" />
               <Feature n="2" title="인증 방법 비교" body="공인시험 · 교내 모의시험 · 대체프로그램" />
               <Feature n="3" title="내 일정" body="마감부터 인증 기한까지 · 이미지 저장" />
