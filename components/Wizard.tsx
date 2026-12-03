@@ -186,9 +186,6 @@ export default function Wizard() {
         >
           졸업영어 내비
         </button>
-        <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800">
-          프로토타입
-        </span>
       </header>
 
       {step !== "start" && <Progress step={step} />}
