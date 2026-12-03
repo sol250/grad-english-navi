@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { ScheduleData } from "@/lib/db";
+import { suggestEmail } from "@/lib/emailTypo";
 import {
   ADMISSION_YEARS,
   ALT_PROGRAMS,
@@ -116,6 +117,7 @@ export default function Wizard() {
 
   const [email, setEmail] = useState("");
   const [notify, setNotify] = useState<NotifyState>({ status: "idle" });
+  const emailFix = suggestEmail(email);
 
   async function subscribe() {
     if (year === null) return;
@@ -623,7 +625,8 @@ export default function Wizard() {
                   </>
                 ) : (
                   <p className="mt-1">
-                    내 일정 링크를 메일로 보냈어요. 메일이 안 보이면 스팸함도 확인해 주세요.
+                    <span className="font-semibold">{email.trim()}</span> 주소로 내 일정 링크를 보냈어요.
+                    메일이 안 보이면 스팸함도 확인해 주세요.
                   </p>
                 )}
               </div>
@@ -639,6 +642,19 @@ export default function Wizard() {
                   aria-label="이메일 주소"
                   className="w-full rounded-xl border border-slate-300 px-4 py-3 text-base"
                 />
+                {emailFix && (
+                  <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                    혹시{" "}
+                    <button
+                      type="button"
+                      onClick={() => setEmail(emailFix)}
+                      className="font-bold underline underline-offset-2"
+                    >
+                      {emailFix}
+                    </button>{" "}
+                    아닌가요? 맞으면 주소를 눌러 고쳐 주세요.
+                  </p>
+                )}
                 <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-slate-600">
                   <li>알림 받을 시험: {chosenPlans.map((p) => p.exam.name).join(", ")}</li>
                   <li>메일로 받은 링크로 내 일정을 다시 열고, 끝낸 단계를 체크할 수 있어요.</li>
