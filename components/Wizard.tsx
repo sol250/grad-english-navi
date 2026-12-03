@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ScheduleData } from "@/lib/db";
-import { calendarEvents, googleCalendarUrl, icsHref, type CalEvent } from "@/lib/calendar";
+import { calendarEvents, icsHref, type CalEvent } from "@/lib/calendar";
 import {
   ADMISSION_YEARS,
   ALT_ID,
@@ -24,6 +24,7 @@ import {
   canShareImage,
   downloadImage,
   isInAppBrowser,
+  isIos,
   isKakaoTalk,
   isMobileDevice,
   makeScheduleImage,
@@ -293,6 +294,8 @@ export default function Wizard() {
   // 휴대폰에서는 파일 내려받기가 막히는 브라우저가 많아, 만든 이미지를 화면에 띄워 저장하게 한다.
   const [imageView, setImageView] = useState<ImageView | null>(null);
   const [imageError, setImageError] = useState(false);
+  // 화면 아래에 잠깐 뜨는 한 줄 알림 (이미지를 내려받았을 때)
+  const [toast, setToast] = useState<string | null>(null);
 
   /** 아이디 칸에 주소 전체를 붙여 넣거나 자동 완성하면 @ 앞뒤로 나눠 담는다. */
   function typeEmailId(value: string) {
@@ -382,7 +385,7 @@ export default function Wizard() {
         ? section("대체프로그램", ALT_NOTE, altTimelineItems(altProgram))
         : null;
     if (!one) return;
-    const img = await makeScheduleImage({
+    const img = makeScheduleImage({
       subtitle: `${year}학번${dept ? ` · ${dept}` : ""} · ${label}`,
       sections: [one],
       footer: [
@@ -395,16 +398,33 @@ export default function Wizard() {
       setImageError(true);
       return;
     }
-    if (isMobileDevice()) {
-      const inApp = isInAppBrowser();
-      setImageView({
-        img,
-        canShare: canShareImage(img),
-        canDownload: !inApp,
-        kakao: isKakaoTalk(),
-        inApp,
-      });
-    } else downloadImage(img);
+    if (!isMobileDevice()) {
+      downloadImage(img);
+      return;
+    }
+    const inApp = isInAppBrowser();
+    const view: ImageView = {
+      img,
+      canShare: canShareImage(img),
+      canDownload: !inApp,
+      kakao: isKakaoTalk(),
+      inApp,
+    };
+    // 앱 안 브라우저(카카오톡 등)는 내려받기와 공유가 막혀 있어, 이미지를 띄워 길게 눌러 저장하게 한다.
+    if (inApp) {
+      setImageView(view);
+      return;
+    }
+    // 아이폰은 웹에서 사진첩에 바로 넣을 수 없다. 공유 창을 바로 열어 "이미지 저장"을 누르게 한다.
+    if (isIos()) {
+      if (view.canShare && (await shareImage(img))) return;
+      setImageView(view);
+      return;
+    }
+    // 안드로이드는 바로 내려받는다. 갤러리의 다운로드 폴더에 들어간다.
+    downloadImage(img);
+    setToast("이미지를 저장했습니다. 갤러리에서 확인해 주세요.");
+    setTimeout(() => setToast(null), 3500);
   }
 
   /** 카카오톡 안에서: 지금 일정을 그대로 기기의 기본 브라우저에서 연다. */
@@ -465,7 +485,6 @@ export default function Wizard() {
               <Feature n="2" title="인증 방법 비교" body="공인시험 · 교내 모의시험 · 대체프로그램" />
               <Feature n="3" title="내 일정" body="마감부터 인증 기한까지 · 이미지 저장" />
             </ul>
-            <Notice compact />
             <PrimaryButton
               onClick={() => {
                 setToday(localToday());
@@ -620,6 +639,7 @@ export default function Wizard() {
             {hasDeadline && (
               <div className="rounded-2xl border border-slate-200 px-5 py-3 text-sm">
                 <Row
+                  dark
                   label="인증 신청 권장일"
                   value={
                     <span className="flex items-center gap-2">
@@ -628,8 +648,8 @@ export default function Wizard() {
                     </span>
                   }
                 />
-                <Row label="인증 기한" value={formatDate(certifyBy)} />
-                <p className="mt-1 pb-1.5 text-xs leading-relaxed text-slate-500">
+                <Row dark label="인증 기한" value={formatDate(certifyBy)} />
+                <p className="mt-1 pb-1.5 text-xs leading-relaxed text-slate-900">
                   인증은 {formatDate(certifyBy)}까지 완료해야 합니다.
                   <br />
                   처리 기간을 고려해 {PROCESSING_DAYS}일 전 신청을 권장합니다.
@@ -996,8 +1016,8 @@ export default function Wizard() {
                 <h3 className="text-base font-bold text-slate-900">메일로 받기</h3>
                 <p className="mt-1 text-sm leading-relaxed text-slate-600">
                   {hasDeadline
-                    ? "접수 마감과 인증 신청 권장일의 7일 전, 3일 전, 당일에 메일을 보냅니다."
-                    : "접수 마감 7일 전, 3일 전, 당일과 성적 발표일에 메일을 보냅니다."}
+                    ? "마감 7일 전 · 3일 전 · 당일에 메일을 보냅니다."
+                    : "마감 7일 전 · 3일 전 · 당일, 성적 발표일에 메일을 보냅니다."}
                 </p>
                 {notify.status === "done" ? (
                   <div className="mt-3 rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-sm leading-relaxed text-emerald-900">
@@ -1066,11 +1086,7 @@ export default function Wizard() {
                         className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-3 text-base"
                       />
                     )}
-                    <p className="mt-2 text-xs leading-relaxed text-slate-500">
-                      메일의 링크에서 내 일정을 다시 열고 완료한 단계를 표시할 수 있습니다.
-                      <br />
-                      이메일은 알림 발송에만 사용하며, 언제든지 해제할 수 있습니다.
-                    </p>
+                    <p className="mt-2 text-xs text-slate-500">이메일은 알림 발송에만 사용합니다.</p>
                     {notify.status === "error" && (
                       <p className="mt-2 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">
                         {notify.message}
@@ -1093,6 +1109,15 @@ export default function Wizard() {
           </section>
         )}
       </main>
+
+      {toast && (
+        <div
+          role="status"
+          className="fixed inset-x-0 bottom-6 z-40 mx-auto w-fit max-w-[90%] rounded-full bg-slate-900 px-4 py-2.5 text-center text-sm font-semibold text-white shadow-lg"
+        >
+          {toast}
+        </div>
+      )}
 
       {imageView && (
         <div
@@ -1313,7 +1338,7 @@ function PickRow({
   );
 }
 
-/** 캘린더에 저장: 날짜마다 구글 캘린더 버튼이 있고, 아래에 한 번에 받는 파일이 있다. */
+/** 캘린더에 저장: 넣을 일정을 고르고, 캘린더 파일 하나로 한 번에 받는다. */
 function CalendarBox({
   events,
   today,
@@ -1329,9 +1354,10 @@ function CalendarBox({
   onUse: () => void;
   onOpenOutside: () => void;
 }) {
-  // 누른 버튼에 체크를 붙여, 어디까지 추가했는지 알 수 있게 한다.
-  const [opened, setOpened] = useState<string[]>([]);
-  const backUrl = backQuery ? `${window.location.origin}/?${backQuery}` : "";
+  // 체크를 뺀 일정. 처음에는 모두 넣는다.
+  const [off, setOff] = useState<string[]>([]);
+  const keyOf = (ev: CalEvent) => `${ev.title}:${ev.date}`;
+  const picked = events.filter((ev) => !off.includes(keyOf(ev)));
   return (
     <div className="rounded-2xl border border-slate-200 p-4">
       <h3 className="text-base font-bold text-slate-900">캘린더에 저장</h3>
@@ -1343,54 +1369,41 @@ function CalendarBox({
         </p>
       ) : (
         <>
-          <p className="mt-1 text-sm leading-relaxed text-slate-600">
-            버튼을 누르면 내용이 입력된 구글 캘린더가 열립니다.
-            <br />
-            저장을 누르면 일정이 추가됩니다.
-          </p>
-          <ul className="mt-2 divide-y divide-slate-200">
+          <p className="mt-1 text-sm text-slate-600">저장할 일정을 선택해 주세요.</p>
+          <div className="mt-3 flex flex-col gap-2">
             {events.map((ev) => {
-              const key = `${ev.title}:${ev.date}`;
-              const done = opened.includes(key);
+              const key = keyOf(ev);
+              const on = !off.includes(key);
               return (
-                <li key={key} className="flex items-center justify-between gap-3 py-2.5">
-                  <span className="min-w-0">
-                    <span className="block text-sm font-semibold text-slate-900">{ev.title}</span>
-                    <span className="block text-xs text-slate-500">
-                      {showDate(today, ev.date)} 오전 9시
-                    </span>
-                  </span>
-                  <a
-                    href={googleCalendarUrl(ev, backUrl)}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={() => {
-                      setOpened((prev) => (prev.includes(key) ? prev : [...prev, key]));
-                      onUse();
-                    }}
-                    className={`shrink-0 rounded-lg border px-3 py-2 text-sm font-semibold ${
-                      done ? "border-slate-300 text-slate-500" : "border-blue-700 text-blue-800"
-                    }`}
-                  >
-                    {done ? "✓ " : ""}구글 캘린더
-                  </a>
-                </li>
+                <PickRow
+                  key={key}
+                  on={on}
+                  title={ev.title}
+                  body={`${showDate(today, ev.date)} 오전 9시`}
+                  onClick={() =>
+                    setOff((prev) => (on ? [...prev, key] : prev.filter((k) => k !== key)))
+                  }
+                />
               );
             })}
-          </ul>
-          <a
-            href={icsHref(events, backQuery)}
-            onClick={onUse}
-            className="mt-2 block rounded-xl border border-slate-300 px-4 py-3 text-center text-sm font-semibold text-slate-700"
-          >
-            캘린더 파일로 한 번에 받기
-          </a>
-          <p className="mt-1.5 text-xs text-slate-500">
-            아이폰·삼성 캘린더용 · 3일 전과 당일 알림 포함
-          </p>
+          </div>
+          {picked.length > 0 ? (
+            <a
+              href={icsHref(picked, backQuery)}
+              onClick={onUse}
+              className="mt-3 block rounded-xl bg-blue-700 px-4 py-3.5 text-center text-base font-bold text-white"
+            >
+              선택한 일정 캘린더에 추가 ({picked.length}개)
+            </a>
+          ) : (
+            <span className="mt-3 block rounded-xl bg-slate-300 px-4 py-3.5 text-center text-base font-bold text-white">
+              일정을 선택해 주세요
+            </span>
+          )}
+          <p className="mt-2 text-xs text-slate-500">3일 전과 당일에 캘린더 알림이 울립니다.</p>
           {isKakaoTalk() && (
             <p className="mt-3 rounded-xl bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900">
-              카카오톡 안에서는 캘린더가 열리지 않을 수 있습니다.
+              카카오톡 안에서는 캘린더 파일이 열리지 않을 수 있습니다.
               <button
                 type="button"
                 onClick={onOpenOutside}
@@ -1704,15 +1717,18 @@ function Row({
   label,
   value,
   tight,
+  dark,
 }: {
   label: string;
   value: React.ReactNode;
   /** 줄 간격을 좁힌다 (줄이 많은 표에서) */
   tight?: boolean;
+  /** 왼쪽 이름을 회색이 아닌 검정으로 쓴다 */
+  dark?: boolean;
 }) {
   return (
     <div className={`flex items-center justify-between gap-3 ${tight ? "py-2" : "py-2.5"}`}>
-      <span className="text-slate-500">{label}</span>
+      <span className={dark ? "text-slate-900" : "text-slate-500"}>{label}</span>
       <span className="font-semibold text-slate-900">{value}</span>
     </div>
   );

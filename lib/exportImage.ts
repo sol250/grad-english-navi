@@ -189,17 +189,29 @@ function drawSchedule(data: ScheduleImage): HTMLCanvasElement | null {
 
 export type MadeImage = { blob: Blob; dataUrl: string; fileName: string };
 
-/** 일정표 이미지를 만든다. 만들지 못하면 null. */
-export async function makeScheduleImage(data: ScheduleImage): Promise<MadeImage | null> {
+/**
+ * 일정표 이미지를 만든다. 만들지 못하면 null.
+ * 기다림 없이 바로 만든다. 아이폰은 버튼을 누른 직후에만 공유 창을 열 수 있어서,
+ * 중간에 기다리는 단계가 있으면 공유 창이 막힐 수 있다.
+ */
+export function makeScheduleImage(data: ScheduleImage): MadeImage | null {
   try {
     const canvas = drawSchedule(data);
     if (!canvas) return null;
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-    if (!blob) return null;
-    return { blob, dataUrl: canvas.toDataURL("image/png"), fileName: data.fileName };
+    const dataUrl = canvas.toDataURL("image/png");
+    const bin = atob(dataUrl.slice(dataUrl.indexOf(",") + 1));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    return { blob: new Blob([bytes], { type: "image/png" }), dataUrl, fileName: data.fileName };
   } catch {
     return null;
   }
+}
+
+/** 아이폰·아이패드인지. 웹에서 사진첩에 바로 저장할 수 없어 공유 창을 거쳐야 한다. */
+export function isIos(): boolean {
+  const ua = navigator.userAgent;
+  return /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 }
 
 /** 휴대폰·태블릿인지. 이런 기기의 브라우저(특히 앱 안 브라우저)는 파일 내려받기가 막힌 경우가 많다. */

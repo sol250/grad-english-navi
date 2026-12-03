@@ -1,4 +1,4 @@
-// 캘린더에 넣을 일정. 화면(구글 캘린더 링크)과 서버(.ics 파일)가 같은 값을 쓴다.
+// 캘린더에 넣을 일정. 화면(고르는 목록)과 서버(.ics 파일)가 같은 값을 쓴다.
 import type { AltProgram } from "@/lib/data";
 import { altTimelineItems, deadlines, timelineItems, type ExamPlan, type TimelineItem } from "@/lib/plan";
 
@@ -59,19 +59,6 @@ export function calendarEvents(args: {
 
 function description(ev: CalEvent, backUrl: string): string {
   return [ev.note, backUrl ? `내 일정 다시 보기: ${backUrl}` : ""].filter(Boolean).join("\n");
-}
-
-/** 구글 캘린더의 "새 일정" 화면을 내용이 채워진 채로 여는 주소. 로그인이나 권한 요청이 없다. */
-export function googleCalendarUrl(ev: CalEvent, backUrl: string): string {
-  const day = ev.date.replaceAll("-", "");
-  const p = new URLSearchParams({
-    action: "TEMPLATE",
-    text: `[졸업영어] ${ev.title}`,
-    dates: `${day}T090000/${day}T093000`,
-    ctz: "Asia/Seoul",
-    details: description(ev, backUrl),
-  });
-  return `https://calendar.google.com/calendar/render?${p.toString()}`;
 }
 
 // ---------- .ics 파일 (아이폰·삼성 캘린더) ----------
