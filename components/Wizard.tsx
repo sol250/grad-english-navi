@@ -16,7 +16,15 @@ import {
   type ExamGroupId,
   type ExamId,
 } from "@/lib/data";
-import { saveScheduleImage } from "@/lib/exportImage";
+import {
+  canShareImage,
+  downloadImage,
+  isInAppBrowser,
+  isMobileDevice,
+  makeScheduleImage,
+  shareImage,
+  type MadeImage,
+} from "@/lib/exportImage";
 import type { Choices } from "@/lib/progress";
 import {
   applyChoice,
@@ -155,6 +163,9 @@ export default function Wizard() {
 
   const [email, setEmail] = useState("");
   const [notify, setNotify] = useState<NotifyState>({ status: "idle" });
+  // 휴대폰에서는 파일 내려받기가 막히는 브라우저가 많아, 만든 이미지를 화면에 띄워 저장하게 한다.
+  const [imageView, setImageView] = useState<{ img: MadeImage; canShare: boolean; canDownload: boolean } | null>(null);
+  const [imageError, setImageError] = useState(false);
   const emailFix = suggestEmail(email);
 
   async function subscribe() {
@@ -188,9 +199,10 @@ export default function Wizard() {
     setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
-  function saveImage() {
+  async function saveImage() {
     if (!today || year === null) return;
-    saveScheduleImage({
+    setImageError(false);
+    const img = await makeScheduleImage({
       subtitle: `${year}학번${dept ? ` · ${dept}` : ""} · ${term.label}`,
       sections: chosenPlans.map((p) => ({
         name: p.exam.name,
@@ -209,6 +221,13 @@ export default function Wizard() {
       ],
       fileName: `졸업영어내비_내일정_${today}.png`,
     });
+    if (!img) {
+      setImageError(true);
+      return;
+    }
+    if (isMobileDevice())
+      setImageView({ img, canShare: canShareImage(img), canDownload: !isInAppBrowser() });
+    else downloadImage(img);
   }
 
   return (
@@ -673,6 +692,11 @@ export default function Wizard() {
             >
               이미지로 저장
             </button>
+            {imageError && (
+              <p className="text-sm text-red-700">
+                이미지를 만들지 못했습니다. 화면을 캡처해 저장해 주세요.
+              </p>
+            )}
             <Notice />
             <NavButtons
               onBack={() => setStep("exams")}
@@ -764,6 +788,60 @@ export default function Wizard() {
           </section>
         )}
       </main>
+
+      {imageView && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="일정표 이미지"
+          className="fixed inset-0 z-50 flex flex-col bg-slate-900/80"
+        >
+          <div className="mx-auto flex w-full max-w-md flex-1 flex-col gap-3 overflow-y-auto p-4">
+            <p className="rounded-xl bg-white px-4 py-3 text-sm font-semibold leading-relaxed text-slate-900">
+              이미지를 길게 눌러 저장해 주세요.
+              {imageView.canShare && (
+                <span className="block font-normal text-slate-600">
+                  아래 버튼으로 사진첩에 저장하거나 공유할 수도 있습니다.
+                </span>
+              )}
+            </p>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={imageView.img.dataUrl}
+              alt="내 졸업인증 일정표"
+              className="w-full rounded-xl bg-white"
+            />
+          </div>
+          <div className="mx-auto flex w-full max-w-md gap-2 bg-white p-4">
+            <button
+              type="button"
+              onClick={() => setImageView(null)}
+              className={`rounded-xl border border-slate-300 px-4 py-3.5 text-base font-semibold text-slate-700 ${
+                imageView.canShare || imageView.canDownload ? "" : "flex-1"
+              }`}
+            >
+              닫기
+            </button>
+            {imageView.canShare ? (
+              <button
+                type="button"
+                onClick={() => shareImage(imageView.img)}
+                className="flex-1 rounded-xl bg-blue-700 px-4 py-3.5 text-base font-bold text-white"
+              >
+                저장·공유
+              </button>
+            ) : imageView.canDownload ? (
+              <button
+                type="button"
+                onClick={() => downloadImage(imageView.img)}
+                className="flex-1 rounded-xl bg-blue-700 px-4 py-3.5 text-base font-bold text-white"
+              >
+                파일로 받기
+              </button>
+            ) : null}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

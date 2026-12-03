@@ -33,10 +33,32 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): st
   return lines;
 }
 
-export function saveScheduleImage(data: ScheduleImage): void {
+/** 모서리가 둥근 사각형. roundRect가 없는 구형 브라우저(iOS 15 이하 등)에서도 그려지게 한다. */
+function roundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  ctx.beginPath();
+  if (typeof ctx.roundRect === "function") {
+    ctx.roundRect(x, y, w, h, r);
+    return;
+  }
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function drawSchedule(data: ScheduleImage): HTMLCanvasElement | null {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+  if (!ctx) return null;
   const inner = W - PAD * 2;
 
   // 1차: 높이 계산 (같은 글꼴로 줄바꿈을 먼저 구한다)
@@ -79,8 +101,7 @@ export function saveScheduleImage(data: ScheduleImage): void {
       h += 56 + hintLines[i][j].length * 34 + 22;
     });
     ctx.fillStyle = "#ffffff";
-    ctx.beginPath();
-    ctx.roundRect(PAD - 24, top, inner + 48, h, 28);
+    roundedRect(ctx, PAD - 24, top, inner + 48, h, 28);
     ctx.fill();
 
     ctx.fillStyle = "#0f172a";
@@ -138,15 +159,66 @@ export function saveScheduleImage(data: ScheduleImage): void {
     ctx.fillText(ln, PAD, y);
   });
 
-  canvas.toBlob((blob) => {
-    if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = data.fileName;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
-  }, "image/png");
+  return canvas;
+}
+
+export type MadeImage = { blob: Blob; dataUrl: string; fileName: string };
+
+/** 일정표 이미지를 만든다. 만들지 못하면 null. */
+export async function makeScheduleImage(data: ScheduleImage): Promise<MadeImage | null> {
+  try {
+    const canvas = drawSchedule(data);
+    if (!canvas) return null;
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) return null;
+    return { blob, dataUrl: canvas.toDataURL("image/png"), fileName: data.fileName };
+  } catch {
+    return null;
+  }
+}
+
+/** 휴대폰·태블릿인지. 이런 기기의 브라우저(특히 앱 안 브라우저)는 파일 내려받기가 막힌 경우가 많다. */
+export function isMobileDevice(): boolean {
+  const ua = navigator.userAgent;
+  return /Android|iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+}
+
+/** 카카오톡·네이버·인스타그램 같은 앱 안에서 열린 브라우저인지. 이런 곳은 파일 내려받기가 막혀 있다. */
+export function isInAppBrowser(): boolean {
+  return /KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|Line\//i.test(navigator.userAgent);
+}
+
+/** 파일로 내려받는다. */
+export function downloadImage(img: MadeImage): void {
+  const url = URL.createObjectURL(img.blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = img.fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+function asFile(img: MadeImage): File {
+  return new File([img.blob], img.fileName, { type: "image/png" });
+}
+
+/** 기기의 공유 창(사진에 저장, 카카오톡 등)을 열 수 있는지. */
+export function canShareImage(img: MadeImage): boolean {
+  try {
+    return typeof navigator.canShare === "function" && navigator.canShare({ files: [asFile(img)] });
+  } catch {
+    return false;
+  }
+}
+
+/** 공유 창을 연다. 열지 못하면 false. 사용자가 닫은 경우는 실패로 보지 않는다. */
+export async function shareImage(img: MadeImage): Promise<boolean> {
+  try {
+    await navigator.share({ files: [asFile(img)] });
+    return true;
+  } catch (error) {
+    return error instanceof DOMException && error.name === "AbortError";
+  }
 }
