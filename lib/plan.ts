@@ -207,6 +207,17 @@ export function planExam(exam: Exam, termId: string, today: string): ExamPlan {
   };
 }
 
+/**
+ * 학생이 고른 회차를 일정에 반영한다. 고르지 않았거나, 고른 회차가 더는 가능하지 않으면
+ * (접수 마감이 지났거나 기한 전에 성적이 안 나오면) 가장 빠른 회차 그대로 둔다.
+ * 수시 응시형은 회차가 없어 고를 수 없다.
+ */
+export function applyChoice(plan: ExamPlan, round: string | undefined): ExamPlan {
+  if (!round || plan.rolling) return plan;
+  const picked = plan.feasible.find((s) => s.round === round);
+  return picked ? { ...plan, recommended: picked } : plan;
+}
+
 /** 시험 카드에 붙는 한 줄 상태 */
 export function planBadge(plan: ExamPlan, hasDeadline: boolean): string {
   if (plan.noSchedule) return "일정 준비 중";
@@ -220,17 +231,18 @@ export function planBadge(plan: ExamPlan, hasDeadline: boolean): string {
 
 /** 일정표 위에 붙는 한 줄 설명 */
 export function planNote(plan: ExamPlan, hasDeadline: boolean): string {
+  // 고른 회차가 가능한 회차 중 몇 번째인지 (고르지 않았으면 0)
+  const at = plan.recommended ? Math.max(0, plan.feasible.indexOf(plan.recommended)) : 0;
   if (!hasDeadline) {
-    return plan.rolling
-      ? "수시 응시 · 원하는 날짜를 골라 볼 수 있어요"
-      : "지금 신청할 수 있는 가장 가까운 회차예요";
+    if (plan.rolling) return "수시 응시 · 원하는 날짜를 골라 볼 수 있어요";
+    return at === 0 ? "지금 신청할 수 있는 가장 가까운 회차예요" : "직접 고른 회차예요";
   }
   if (plan.rolling) {
     return plan.last
       ? `수시 응시 · ${formatDate(plan.last.testDate)}까지 보면 권장일 전에 성적이 나와요`
       : "수시 응시";
   }
-  const retakes = plan.feasible.length - 1;
+  const retakes = plan.feasible.length - 1 - at;
   if (retakes > 0) {
     return `이 회차에 보면 재응시 기회가 ${retakes}번 남아요 · 마지막 기회 ${
       plan.last ? formatDate(plan.last.testDate) : ""

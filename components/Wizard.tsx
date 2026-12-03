@@ -17,7 +17,9 @@ import {
   type ExamId,
 } from "@/lib/data";
 import { saveScheduleImage } from "@/lib/exportImage";
+import type { Choices } from "@/lib/progress";
 import {
+  applyChoice,
   criterionFor,
   examAllowed,
   dday,
@@ -110,7 +112,11 @@ export default function Wizard() {
       .filter((e) => examAllowed(row, e))
       .map((e) => planExam(e, termId, today));
   }, [today, termId, schedule, row]);
-  const chosenPlans = plans.filter((p) => selected.includes(p.exam.id) && p.recommended);
+  // 시험 id → 학생이 직접 고른 회차. 고르지 않은 시험은 가장 빠른 회차로 안내한다.
+  const [choices, setChoices] = useState<Choices>({});
+  const chosenPlans = plans
+    .filter((p) => selected.includes(p.exam.id) && p.recommended)
+    .map((p) => applyChoice(p, choices[p.exam.id]));
 
   const canSubmitInput = year !== null && (dept !== null || !hasTable);
   const altProgram = ALT_PROGRAMS[termId];
@@ -132,6 +138,7 @@ export default function Wizard() {
           dept,
           termId,
           exams: chosenPlans.map((p) => p.exam.id),
+          choices,
         }),
       });
       const json = (await res.json()) as { error?: string; link?: string };
@@ -584,6 +591,7 @@ export default function Wizard() {
                 today={today}
                 note={planNote(p, hasDeadline)}
                 items={timelineItems(p, termId, row ? criterionFor(row, p.exam) : null)}
+                onPick={(round) => setChoices((prev) => ({ ...prev, [p.exam.id]: round }))}
               />
             ))}
             <button
@@ -737,12 +745,18 @@ export function Timeline({
   today,
   note,
   items,
+  onPick,
 }: {
   plan: ExamPlan;
   today: string;
   note: string;
   items: { label: string; date: string; hint: string; accent?: boolean }[];
+  /** 주면 "회차 바꾸기"가 나온다. 고른 회차 이름을 받는다. */
+  onPick?: (round: string) => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const mock = plan.exam.group === "mock";
+  const canPick = onPick !== undefined && !plan.rolling && plan.feasible.length > 1;
   return (
     <div className="rounded-2xl border border-slate-200 p-5">
       <div className="flex items-center justify-between gap-2">
@@ -759,6 +773,62 @@ export function Timeline({
         </a>
       </div>
       <p className="mt-1 text-sm text-slate-600">{note}</p>
+      {canPick && (
+        <div className="mt-3">
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+            className="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700"
+          >
+            {open ? "회차 목록 닫기" : `회차 바꾸기 · 가능한 회차 ${plan.feasible.length}개`}
+          </button>
+          {open && (
+            <ul
+              className="mt-2 flex max-h-80 flex-col gap-2 overflow-y-auto"
+              aria-label={`${plan.exam.name} 회차 고르기`}
+            >
+              {plan.feasible.map((s, i) => {
+                const on = s === plan.recommended;
+                const tag =
+                  i === 0 ? "가장 빠름" : i === plan.feasible.length - 1 ? "마지막 기회" : null;
+                return (
+                  <li key={s.round}>
+                    <button
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => {
+                        onPick?.(s.round);
+                        setOpen(false);
+                      }}
+                      className={`w-full rounded-xl border px-4 py-2.5 text-left ${
+                        on ? "border-blue-600 bg-blue-50" : "border-slate-200 bg-white"
+                      }`}
+                    >
+                      <span className="flex items-baseline justify-between gap-2">
+                        <span className="font-semibold text-slate-900">
+                          {on ? "✓ " : ""}
+                          시험일 {formatDate(s.testDate)}
+                          {s.altTestDate ? `·${formatDate(s.altTestDate)}` : ""}
+                        </span>
+                        {tag && (
+                          <span className="shrink-0 rounded-full bg-slate-200 px-2 py-0.5 text-xs font-semibold text-slate-700">
+                            {tag}
+                          </span>
+                        )}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-slate-600">
+                        {s.round} · {mock ? "신청" : "접수"} 마감 {formatDate(s.registrationDeadline)} · 성적{" "}
+                        {formatDate(s.scoreReleaseDate)}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
       <ol className="mt-5 flex flex-col">
         {items.map((it, i) => (
           <li key={it.label} className="flex gap-4">

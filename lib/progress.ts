@@ -3,8 +3,11 @@
 export const PROGRESS_STEPS = ["registered", "taken", "scored", "applied"] as const;
 export type ProgressStep = (typeof PROGRESS_STEPS)[number];
 
-/** 시험 id → 끝낸 단계 */
-export type Progress = Record<string, Partial<Record<ProgressStep, boolean>>>;
+/** 시험 id → 끝낸 단계와, 학생이 직접 고른 회차 이름 (고르지 않았으면 없음) */
+export type Progress = Record<string, Partial<Record<ProgressStep, boolean>> & { round?: string }>;
+
+/** 시험 id → 고른 회차 이름 */
+export type Choices = Record<string, string>;
 
 /** 화면에 보이는 단계 이름. 교내 모의시험은 기준을 넘으면 자동 인증된다. */
 export function stepLabel(step: ProgressStep, mock: boolean): string {

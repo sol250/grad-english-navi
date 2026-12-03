@@ -7,6 +7,7 @@ import { Notice, Timeline } from "@/components/Wizard";
 import { GRAD_TERMS, buildExams } from "@/lib/data";
 import type { ScheduleData } from "@/lib/db";
 import {
+  applyChoice,
   criterionFor,
   dday,
   deadlines,
@@ -63,7 +64,7 @@ export default function MyPlan() {
     if (!data) return [];
     return buildExams(data.schedule, "global")
       .filter((e) => data.me.exams.includes(e.id))
-      .map((e) => planExam(e, data.me.termId, data.today));
+      .map((e) => applyChoice(planExam(e, data.me.termId, data.today), data.me.progress[e.id]?.round));
   }, [data]);
 
   async function save(body: { progress?: MyInfo["progress"]; unsubscribe?: boolean }) {
@@ -95,6 +96,14 @@ export default function MyPlan() {
     void save({ progress });
   }
 
+  function pick(examId: string, round: string) {
+    if (!data || data.me.progress[examId]?.round === round) return;
+    // 다른 회차로 바꾸면 예전 회차의 체크는 지운다.
+    const progress = { ...data.me.progress, [examId]: { round } };
+    setData({ ...data, me: { ...data.me, progress } });
+    void save({ progress });
+  }
+
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col bg-white shadow-sm">
       <header className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
@@ -111,7 +120,9 @@ export default function MyPlan() {
           <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>
         )}
         {!data && !error && <p className="text-sm text-slate-500">내 일정을 불러오는 중이에요…</p>}
-        {data && <Body data={data} plans={plans} saving={saving} onToggle={toggle} onSave={save} />}
+        {data && (
+          <Body data={data} plans={plans} saving={saving} onToggle={toggle} onPick={pick} onSave={save} />
+        )}
       </main>
     </div>
   );
@@ -122,12 +133,14 @@ function Body({
   plans,
   saving,
   onToggle,
+  onPick,
   onSave,
 }: {
   data: Loaded;
   plans: ReturnType<typeof planExam>[];
   saving: boolean;
   onToggle: (examId: string, step: ProgressStep) => void;
+  onPick: (examId: string, round: string) => void;
   onSave: (body: { unsubscribe: boolean }) => void;
 }) {
   const { me, today } = data;
@@ -167,6 +180,7 @@ function Body({
                 today={today}
                 note={planNote(p, hasDeadline)}
                 items={timelineItems(p, me.termId, row ? criterionFor(row, p.exam) : null)}
+                onPick={(round) => onPick(p.exam.id, round)}
               />
             ) : (
               <div className="rounded-2xl border border-slate-200 p-5">

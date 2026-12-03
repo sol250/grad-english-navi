@@ -2,9 +2,17 @@ import { ADMISSION_YEARS, GRAD_TERMS, buildExams } from "@/lib/data";
 import { dbConfigured } from "@/lib/db";
 import { mailConfigured, sendMail } from "@/lib/mail";
 import { baseUrlOf } from "@/lib/reminders";
-import { registerSubscriber } from "@/lib/subscribers";
+import { cleanChoices, registerSubscriber } from "@/lib/subscribers";
 
-type Body = { email?: string; year?: number; dept?: string | null; termId?: string; exams?: string[] };
+type Body = {
+  email?: string;
+  year?: number;
+  dept?: string | null;
+  termId?: string;
+  exams?: string[];
+  /** 시험 id → 직접 고른 회차 이름 */
+  choices?: unknown;
+};
 
 function fail(status: number, message: string) {
   return Response.json({ error: message }, { status });
@@ -42,6 +50,7 @@ export async function POST(request: Request) {
       dept,
       termId: body.termId as string,
       exams,
+      choices: cleanChoices(body.choices, exams),
     });
     const link = `${baseUrlOf(request)}/me/${sub.token}`;
 

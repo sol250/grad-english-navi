@@ -1,7 +1,7 @@
 // 알림을 등록한 학생. 서버에서만 쓴다.
 import { randomBytes } from "node:crypto";
 import { db } from "@/lib/db";
-import { PROGRESS_STEPS, type MyInfo, type Progress } from "@/lib/progress";
+import { PROGRESS_STEPS, type Choices, type MyInfo, type Progress } from "@/lib/progress";
 
 export type Subscriber = {
   id: string;
@@ -27,22 +27,40 @@ export async function registerSubscriber(input: {
   dept: string | null;
   termId: string;
   exams: string[];
+  /** 화면에서 직접 고른 회차 */
+  choices: Choices;
 }): Promise<Subscriber> {
   const client = db();
+  const existing = await client
+    .from("subscribers")
+    .select("id, progress")
+    .eq("email", input.email)
+    .order("created_at", { ascending: true })
+    .limit(1);
+  if (existing.error) throw new Error(`등록 정보를 확인하지 못했어요: ${existing.error.message}`);
+
+  // 진행 체크는 그대로 두고, 고른 회차만 이번 등록 내용으로 바꾼다.
+  const before = cleanProgress(existing.data[0]?.progress, input.exams);
+  const progress: Progress = {};
+  for (const exam of input.exams) {
+    const steps = { ...before[exam] };
+    const round = input.choices[exam];
+    // 다른 회차로 바꿨으면 예전 회차의 체크는 지운다.
+    if (round !== steps.round) {
+      progress[exam] = round ? { round } : {};
+    } else {
+      progress[exam] = steps;
+    }
+    if (Object.keys(progress[exam]).length === 0) delete progress[exam];
+  }
   const settings = {
     admission_year: input.admissionYear,
     dept: input.dept,
     term_id: input.termId,
     exams: input.exams,
+    progress,
     unsubscribed_at: null,
   };
-  const existing = await client
-    .from("subscribers")
-    .select("id")
-    .eq("email", input.email)
-    .order("created_at", { ascending: true })
-    .limit(1);
-  if (existing.error) throw new Error(`등록 정보를 확인하지 못했어요: ${existing.error.message}`);
 
   const query =
     existing.data.length > 0
@@ -87,6 +105,21 @@ export function cleanProgress(raw: unknown, exams: string[]): Progress {
         out[exam] = { ...out[exam], [step]: true };
       }
     }
+    const round = (steps as Record<string, unknown>).round;
+    if (typeof round === "string" && round.length > 0 && round.length <= 100) {
+      out[exam] = { ...out[exam], round };
+    }
+  }
+  return out;
+}
+
+/** 등록할 때 받은 회차 선택에서 아는 시험의 글자 값만 남긴다. */
+export function cleanChoices(raw: unknown, exams: string[]): Choices {
+  const out: Choices = {};
+  if (typeof raw !== "object" || raw === null) return out;
+  for (const exam of exams) {
+    const round = (raw as Record<string, unknown>)[exam];
+    if (typeof round === "string" && round.length > 0 && round.length <= 100) out[exam] = round;
   }
   return out;
 }

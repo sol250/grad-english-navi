@@ -2,7 +2,7 @@
 import { buildExams } from "@/lib/data";
 import type { ScheduleData } from "@/lib/db";
 import { sendMail } from "@/lib/mail";
-import { deadlines, diffDays, formatDate, planExam } from "@/lib/plan";
+import { applyChoice, deadlines, diffDays, formatDate, planExam } from "@/lib/plan";
 import {
   activeSubscribers,
   claimNotification,
@@ -39,7 +39,8 @@ export function dueReminders(sub: Subscriber, schedule: ScheduleData, today: str
     const mock = exam.group === "mock";
     if (!mock && !done.applied) needsApply = true;
     if (done.registered) continue;
-    const s = planExam(exam, sub.term_id, today).recommended;
+    // 학생이 직접 고른 회차가 있으면 그 회차의 마감을 알린다.
+    const s = applyChoice(planExam(exam, sub.term_id, today), done.round).recommended;
     if (!s) continue;
     const left = diffDays(today, s.registrationDeadline);
     if (!REMIND_DAYS.includes(left)) continue;
