@@ -5,21 +5,26 @@ import type { ScheduleData } from "@/lib/db";
 import { suggestEmail } from "@/lib/emailTypo";
 import {
   ADMISSION_YEARS,
+  ALT_ID,
   altProgramFor,
   ALT_PROGRAM_COMMON,
   CRITERIA_SOURCE,
   buildExams,
   EXAM_GROUPS,
-  GRAD_TERMS,
+  gradTerms,
+  LATER_TERM,
   PROCESSING_DAYS,
   SCORE_RULES,
+  termLabel,
+  validTermId,
+  type AltProgram,
   type ExamGroupId,
-  type ExamId,
 } from "@/lib/data";
 import {
   canShareImage,
   downloadImage,
   isInAppBrowser,
+  isKakaoTalk,
   isMobileDevice,
   makeScheduleImage,
   shareImage,
@@ -27,21 +32,28 @@ import {
 } from "@/lib/exportImage";
 import type { Choices } from "@/lib/progress";
 import {
+  ALT_NOTE,
+  altTimelineItems,
   applyChoice,
   criterionFor,
-  examAllowed,
-  dday,
+  criterionValue,
+  ddayInfo,
   deadlines,
   departmentsOf,
   diffDays,
+  examAllowed,
   formatDate,
   formatDateLong,
   judgeCriteria,
   planBadge,
   planExam,
   planNote,
+  roundLabel,
   timelineItems,
+  timelinePill,
+  type DdayTone,
   type ExamPlan,
+  type TimelineItem,
 } from "@/lib/plan";
 
 type Step = "start" | "input" | "criteria" | "exams" | "plan" | "notify";
@@ -51,6 +63,14 @@ type NotifyState =
   | { status: "sending" }
   | { status: "error"; message: string }
   | { status: "done"; link: string | null };
+type ImageView = {
+  img: MadeImage;
+  canShare: boolean;
+  canDownload: boolean;
+  /** 카카오톡 안이면 다른 브라우저로 여는 버튼을 보여 준다 */
+  kakao: boolean;
+  inApp: boolean;
+};
 
 const STEP_ORDER: Step[] = ["input", "criteria", "exams", "plan", "notify"];
 const STEP_LABEL: Record<Step, string> = {
@@ -74,19 +94,70 @@ export function showDate(today: string, iso: string): string {
   return diffDays(today, iso) > 300 ? formatDateLong(iso) : formatDate(iso);
 }
 
+/** 화면에서 고른 내용. 다른 브라우저에서 이어 볼 때 주소에 담는다 (이메일은 담지 않는다). */
+type Picked = {
+  year: number;
+  dept: string | null;
+  termId: string;
+  selected: string[];
+  choices: Choices;
+};
+
+function pickedToQuery(s: Picked): string {
+  const p = new URLSearchParams();
+  p.set("y", String(s.year));
+  if (s.dept) p.set("d", s.dept);
+  p.set("t", s.termId);
+  p.set("e", s.selected.join(","));
+  if (Object.keys(s.choices).length > 0) p.set("c", JSON.stringify(s.choices));
+  return p.toString();
+}
+
+/** 주소에 담긴 내용을 읽는다. 아는 값만 받고, 하나라도 맞지 않으면 null. */
+function pickedFromQuery(search: string): Picked | null {
+  const p = new URLSearchParams(search);
+  if (!p.has("y") || !p.has("t") || !p.has("e")) return null;
+  const year = Number(p.get("y"));
+  const termId = p.get("t");
+  if (!ADMISSION_YEARS.includes(year) || !validTermId(termId)) return null;
+  const depts = departmentsOf(year);
+  const d = p.get("d");
+  const dept = d !== null && depts.includes(d) ? d : null;
+  if (depts.length > 0 && dept === null) return null;
+  const known = new Set<string>([...buildExams(null, "global").map((e) => e.id), ALT_ID]);
+  const selected = [...new Set((p.get("e") ?? "").split(","))].filter((id) => known.has(id));
+  if (selected.length === 0) return null;
+  const choices: Choices = {};
+  try {
+    const raw: unknown = JSON.parse(p.get("c") ?? "{}");
+    if (typeof raw === "object" && raw !== null) {
+      for (const [key, value] of Object.entries(raw)) {
+        if (known.has(key) && typeof value === "string" && value.length <= 100) choices[key] = value;
+      }
+    }
+  } catch {
+    // 회차 선택을 읽지 못하면 가장 빠른 회차로 보여 준다.
+  }
+  return { year, dept, termId, selected, choices };
+}
+
 export default function Wizard() {
   const [step, setStep] = useState<Step>("start");
   const [query, setQuery] = useState("");
   const [dept, setDept] = useState<string | null>(null);
   const [year, setYear] = useState<number | null>(null);
-  const [termId, setTermId] = useState<string>(GRAD_TERMS[0].id);
-  const [selected, setSelected] = useState<ExamId[]>([]);
+  // 졸업 시기는 학생이 직접 고를 때까지 비워 둔다.
+  const [termId, setTermId] = useState<string | null>(null);
+  // 고른 인증 방법: 시험 id 와, 대체프로그램을 넣었으면 ALT_ID
+  const [selected, setSelected] = useState<string[]>([]);
   const [openGroup, setOpenGroup] = useState<OpenGroup>(null);
   // 오늘 날짜는 버튼을 누르는 순간에 정한다 (렌더 중에 시계를 읽지 않는다).
   const [today, setToday] = useState<string | null>(null);
 
-  const term = GRAD_TERMS.find((t) => t.id === termId) ?? GRAD_TERMS[0];
-  const { certifyBy, applyBy } = deadlines(termId);
+  // 졸업 시기 선택지는 오늘 날짜로 계산한다. 해가 바뀌면 저절로 다음 학기로 넘어간다.
+  const terms = useMemo(() => (today ? gradTerms(today) : []), [today]);
+  const label = termId && today ? termLabel(termId, today) : "";
+  const { certifyBy, applyBy } = deadlines(termId ?? LATER_TERM);
   const hasDeadline = certifyBy !== null && applyBy !== null;
 
   const yearDepts = useMemo(() => (year === null ? [] : departmentsOf(year)), [year]);
@@ -115,7 +186,7 @@ export default function Wizard() {
   }, []);
 
   const plans: ExamPlan[] = useMemo(() => {
-    if (!today) return [];
+    if (!today || !termId) return [];
     return buildExams(schedule, "global")
       .filter((e) => examAllowed(row, e))
       .map((e) => planExam(e, termId, today));
@@ -126,7 +197,28 @@ export default function Wizard() {
     .filter((p) => selected.includes(p.exam.id) && p.recommended)
     .map((p) => applyChoice(p, choices[p.exam.id]));
 
-  const canSubmitInput = year !== null && (dept !== null || !hasTable);
+  const altProgram = today && termId ? altProgramFor(schedule, termId, today) : undefined;
+  const altChosen = altProgram !== undefined && selected.includes(ALT_ID);
+  const chosenNames = [...chosenPlans.map((p) => p.exam.name), ...(altChosen ? ["대체프로그램"] : [])];
+
+  const canSubmitInput = termId !== null && year !== null && (dept !== null || !hasTable);
+
+  // 다른 브라우저에서 이어 보기: 주소에 담긴 내용이 있으면 바로 내 일정을 연다.
+  // (카카오톡 안에서는 이미지가 저장되지 않아, 같은 일정을 바깥 브라우저에서 열어 준다.)
+  useEffect(() => {
+    const saved = pickedFromQuery(window.location.search);
+    if (!saved) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    queueMicrotask(() => {
+      setYear(saved.year);
+      setDept(saved.dept);
+      setTermId(saved.termId);
+      setSelected(saved.selected);
+      setChoices(saved.choices);
+      setToday(localToday());
+      setStep("plan");
+    });
+  }, []);
 
   // 익명 사용 기록. 어느 단계까지 갔는지와 고른 학번·학과·시험만 남긴다 (이메일·이름은 남기지 않는다).
   const visitId = useRef<string | null>(null);
@@ -150,7 +242,7 @@ export default function Wizard() {
     setYear(null);
     setDept(null);
     setQuery("");
-    setTermId(GRAD_TERMS[0].id);
+    setTermId(null);
     setSelected([]);
     setChoices({});
     setOpenGroup(null);
@@ -159,18 +251,23 @@ export default function Wizard() {
     setStep("start");
     window.scrollTo(0, 0);
   }
-  const altProgram = today ? altProgramFor(schedule, termId, today) : undefined;
 
   const [email, setEmail] = useState("");
   const [notify, setNotify] = useState<NotifyState>({ status: "idle" });
   // 휴대폰에서는 파일 내려받기가 막히는 브라우저가 많아, 만든 이미지를 화면에 띄워 저장하게 한다.
-  const [imageView, setImageView] = useState<{ img: MadeImage; canShare: boolean; canDownload: boolean } | null>(null);
+  const [imageView, setImageView] = useState<ImageView | null>(null);
   const [imageError, setImageError] = useState(false);
   const emailFix = suggestEmail(email);
 
   async function subscribe() {
-    if (year === null) return;
+    if (year === null || !termId) return;
     setNotify({ status: "sending" });
+    // 일정표에 보이는 회차를 그대로 기록한다. 접수한 뒤에도 같은 회차를 보여 주기 위해서다.
+    const rounds: Choices = {};
+    for (const p of chosenPlans) {
+      if (!p.rolling && p.recommended) rounds[p.exam.id] = p.recommended.round;
+    }
+    if (altChosen && altProgram) rounds[ALT_ID] = altProgram.applyTo;
     try {
       const res = await fetch("/api/subscribe", {
         method: "POST",
@@ -180,8 +277,8 @@ export default function Wizard() {
           year,
           dept,
           termId,
-          exams: chosenPlans.map((p) => p.exam.id),
-          choices,
+          exams: [...chosenPlans.map((p) => p.exam.id), ...(altChosen ? [ALT_ID] : [])],
+          choices: rounds,
         }),
       });
       const json = (await res.json()) as { error?: string; link?: string };
@@ -195,26 +292,38 @@ export default function Wizard() {
     }
   }
 
-  function toggleExam(id: ExamId) {
+  function toggle(id: string) {
     setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
   async function saveImage() {
-    if (!today || year === null) return;
+    if (!today || year === null || !termId) return;
     setImageError(false);
-    const img = await makeScheduleImage({
-      subtitle: `${year}학번${dept ? ` · ${dept}` : ""} · ${term.label}`,
-      sections: chosenPlans.map((p) => ({
-        name: p.exam.name,
-        note: planNote(p, hasDeadline),
-        items: timelineItems(p, termId, row ? criterionFor(row, p.exam) : null).map((it) => ({
-          label: it.label,
-          dateText: showDate(today, it.date),
-          dday: dday(today, it.date),
-          hint: it.hint,
-          accent: it.accent,
-        })),
+    const section = (name: string, note: string, items: TimelineItem[]) => ({
+      name,
+      note,
+      items: items.map((it, i) => ({
+        label: it.label,
+        dateText: showDate(today, it.date),
+        pill: timelinePill(items, today, i),
+        hint: it.hint,
+        accent: it.accent,
       })),
+    });
+    const img = await makeScheduleImage({
+      subtitle: `${year}학번${dept ? ` · ${dept}` : ""} · ${label}`,
+      sections: [
+        ...chosenPlans.map((p) =>
+          section(
+            p.exam.name,
+            planNote(p, hasDeadline),
+            timelineItems(p, termId, row ? criterionFor(row, p.exam) : null),
+          ),
+        ),
+        ...(altChosen && altProgram
+          ? [section("대체프로그램", ALT_NOTE, altTimelineItems(altProgram))]
+          : []),
+      ],
       footer: [
         `${formatDateLong(today)}에 만든 일정입니다. 기준 점수와 시험 일정은 실제와 다를 수 있습니다.`,
         "기준과 마감은 반드시 학교·학과 공지에서 직접 확인하세요.",
@@ -225,9 +334,23 @@ export default function Wizard() {
       setImageError(true);
       return;
     }
-    if (isMobileDevice())
-      setImageView({ img, canShare: canShareImage(img), canDownload: !isInAppBrowser() });
-    else downloadImage(img);
+    if (isMobileDevice()) {
+      const inApp = isInAppBrowser();
+      setImageView({
+        img,
+        canShare: canShareImage(img),
+        canDownload: !inApp,
+        kakao: isKakaoTalk(),
+        inApp,
+      });
+    } else downloadImage(img);
+  }
+
+  /** 카카오톡 안에서: 지금 일정을 그대로 기기의 기본 브라우저에서 연다. */
+  function openOutside() {
+    if (year === null || !termId) return;
+    const url = `${window.location.origin}/?${pickedToQuery({ year, dept, termId, selected, choices })}`;
+    window.location.href = `kakaotalk://web/openExternal?url=${encodeURIComponent(url)}`;
   }
 
   return (
@@ -265,7 +388,7 @@ export default function Wizard() {
                 인증을 놓치지 않게
               </h1>
               <p className="mt-2.5 text-[15px] leading-relaxed text-slate-600">
-                학번·학과·졸업 예정 학기만 넣으면
+                졸업 시기·학번·학과만 넣으면
                 <br />
                 내 기준 점수와 인증 일정을 알려드립니다.
               </p>
@@ -282,13 +405,38 @@ export default function Wizard() {
               <Feature n="3" title="내 일정" body="마감부터 인증 기한까지 · 이미지 저장" />
             </ul>
             <Notice compact />
-            <PrimaryButton onClick={() => setStep("input")}>내 기준 확인하기</PrimaryButton>
+            <PrimaryButton
+              onClick={() => {
+                setToday(localToday());
+                setStep("input");
+              }}
+            >
+              내 기준 확인하기
+            </PrimaryButton>
           </section>
         )}
 
         {step === "input" && (
           <section className="flex flex-col gap-9">
             <Title title="정보를 입력해 주세요" sub="가입 없이 바로 확인할 수 있습니다." />
+
+            <Field label="졸업 예정 시기">
+              <div className="flex flex-wrap gap-2">
+                {terms.map((t) => (
+                  <Chip
+                    key={t.id}
+                    active={t.id === termId}
+                    onClick={() => {
+                      setTermId(t.id);
+                      setSelected([]);
+                      setChoices({});
+                    }}
+                  >
+                    {t.label}
+                  </Chip>
+                ))}
+              </div>
+            </Field>
 
             <Field label="학번">
               <div className="flex flex-wrap gap-2">
@@ -343,64 +491,48 @@ export default function Wizard() {
               )}
             </Field>
 
-            <Field label="졸업 예정 학기">
-              <div className="flex flex-wrap gap-2">
-                {GRAD_TERMS.map((t) => (
-                  <Chip
-                    key={t.id}
-                    active={t.id === termId}
-                    onClick={() => {
-                      setTermId(t.id);
-                      setSelected([]);
-                    }}
-                  >
-                    {t.label}
-                  </Chip>
-                ))}
-              </div>
-            </Field>
-
-            <PrimaryButton
-              disabled={!canSubmitInput}
-              onClick={() => {
-                setToday(localToday());
-                setStep("criteria");
-              }}
-            >
+            <PrimaryButton disabled={!canSubmitInput} onClick={() => setStep("criteria")}>
               내 기준 보기
             </PrimaryButton>
           </section>
         )}
 
         {step === "criteria" && year !== null && criteria && today && (
-          <section className="flex flex-col gap-5">
+          <section className="flex flex-col gap-4">
             <Title
               title="내 졸업인증 기준"
-              sub={`${year}학번${dept ? ` · ${dept}` : ""} · ${term.label}`}
+              sub={`${year}학번${dept ? ` · ${dept}` : ""} · ${label}`}
             />
 
+            {!hasDeadline && (
+              <div className="rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3.5 text-sm leading-relaxed text-blue-900">
+                <p className="font-bold">미리 인증해 두면 졸업까지 유지됩니다</p>
+                <p className="mt-1">
+                  성적은 응시일부터 2년 안에 인증 신청해야 합니다. 성적이 나오면 바로 신청하세요.
+                </p>
+              </div>
+            )}
+
             {row ? (
-              <div className="rounded-2xl border border-slate-200 p-5">
+              <div className="rounded-2xl border border-slate-200 px-5 pb-2 pt-5">
                 <p className="text-sm text-slate-500">TOEIC 기준</p>
-                <p className="mt-1 text-4xl font-bold text-slate-900">{row.toeic}점</p>
-                <p className="mt-6 text-sm font-semibold text-slate-800">다른 시험으로 인증하면</p>
+                <p className="mt-1 text-4xl font-bold text-slate-900">
+                  {row.toeic}점 <span className="text-xl font-semibold text-slate-500">이상</span>
+                </p>
+                <p className="mt-5 text-sm font-semibold text-slate-800">
+                  다른 시험으로 인증하면{" "}
+                  <span className="font-normal text-slate-500">(아래 점수 이상)</span>
+                </p>
                 <div className="mt-2 divide-y divide-slate-200 border-y border-slate-200 text-sm">
-                  <Row label="TOEIC Speaking" value={row.toeicSpeaking} />
-                  <Row label="OPIc" value={row.opic} />
-                  <Row label="TOEFL iBT" value={row.toefl} />
-                  <Row label="G-TELP" value={row.gtelp} />
-                  <Row label="TEPS" value={row.teps} />
-                  <Row label="IELTS" value={row.ielts} />
-                  <Row label="HSK" value={row.hsk ? "3급" : "불인정"} />
+                  <Row tight label="TOEIC Speaking" value={criterionValue(row, "toeicSpeaking")} />
+                  <Row tight label="OPIc" value={criterionValue(row, "opic")} />
+                  <Row tight label="TOEFL iBT" value={criterionValue(row, "toefl")} />
+                  <Row tight label="G-TELP" value={criterionValue(row, "gtelp")} />
+                  <Row tight label="TEPS" value={criterionValue(row, "teps")} />
+                  <Row tight label="IELTS" value={criterionValue(row, "ielts")} />
+                  <Row tight label="HSK (중국어)" value={row.hsk ? "3급" : "불인정"} />
                 </div>
-                <a
-                  href={CRITERIA_SOURCE.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-4 block text-xs text-blue-700 underline underline-offset-2"
-                >
-                  근거: {CRITERIA_SOURCE.label} ({year}학번 표)
-                </a>
+                <OutLink href={CRITERIA_SOURCE.url} className="mt-1" />
               </div>
             ) : (
               <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5">
@@ -409,36 +541,32 @@ export default function Wizard() {
                   {criteria.status === "unknown" ? criteria.reason : ""} 추측한 값은 안내하지 않습니다.
                   학교 홈페이지의 학번별 기준표나 학과 사무실에서 본인 기준을 확인해 주세요.
                 </p>
+                <OutLink href={CRITERIA_SOURCE.url} className="mt-1" />
               </div>
             )}
 
-            {hasDeadline ? (
-              <div className="rounded-2xl border border-slate-200 p-5 text-sm">
+            {hasDeadline && (
+              <div className="rounded-2xl border border-slate-200 px-5 py-3 text-sm">
                 <Row
                   label="인증 신청 권장일"
-                  value={`${formatDate(applyBy)} · ${dday(today, applyBy)}`}
-                  strong
+                  value={
+                    <span className="flex items-center gap-2">
+                      <span className="font-bold text-slate-900">{formatDate(applyBy)}</span>
+                      <DdayPill today={today} date={applyBy} />
+                    </span>
+                  }
                 />
                 <Row label="인증 기한" value={formatDate(certifyBy)} />
-                <p className="mt-3 text-xs leading-relaxed text-slate-500">
-                  {term.label}은 {formatDate(certifyBy)}까지 인증이 끝나야 합니다. (학사안내 기준)
-                  <br />
-                  처리에 며칠이 걸려서 기한 {PROCESSING_DAYS}일 전 신청을 권장합니다.
-                </p>
-              </div>
-            ) : (
-              <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5 text-sm leading-relaxed text-blue-900">
-                <p className="font-semibold">졸업까지 시간이 있습니다</p>
-                <p className="mt-1">
-                  미리 취득할 수 있지만 성적은 시험일로부터 2년간만 인정됩니다. 너무 일찍 응시하면 졸업
-                  전에 만료될 수 있으니, 성적이 나오면 바로 인증 신청까지 해 두는 것이 안전합니다.
+                <p className="mt-1 pb-1.5 text-xs leading-relaxed text-slate-500">
+                  인증은 {formatDate(certifyBy)}까지 끝나야 하고, 처리에 며칠이 걸려 {PROCESSING_DAYS}일 전
+                  신청을 권장합니다.
                 </p>
               </div>
             )}
 
             <div className="rounded-2xl border border-slate-200 p-5">
               <p className="text-sm font-semibold text-slate-800">성적 인정 조건</p>
-              <ul className="mt-2 list-disc space-y-2 pl-5 text-sm leading-relaxed text-slate-600">
+              <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-slate-600">
                 {SCORE_RULES.map((r) => (
                   <li key={r}>{r}</li>
                 ))}
@@ -469,18 +597,19 @@ export default function Wizard() {
               const groupPlans = plans.filter((p) => p.exam.group === g.id);
               const picked = groupPlans.filter((p) => selected.includes(p.exam.id)).length;
               const open = openGroup === g.id;
-              // 고를 수 있는 시험을 위에, 지금 못 고르는 시험은 아래에 작게 모은다.
+              // 일정이 아직 없는 시험(HSK 등)은 보여 주지 않는다. 일정이 승인되면 저절로 나타난다.
               const pickable = groupPlans.filter((p) => !p.noSchedule && p.feasible.length > 0);
-              const rest = groupPlans.filter((p) => p.noSchedule || p.feasible.length === 0);
+              // 일정은 있지만 지금 맞는 회차가 없는 시험은 아래에 작게 모은다.
+              const rest = groupPlans.filter((p) => !p.noSchedule && p.feasible.length === 0);
               const sources = [
                 ...new Set(pickable.map((p) => p.exam.scheduleSource).filter((x): x is string => !!x)),
               ];
+              const word = g.id === "mock" ? "신청" : "접수";
               return (
                 <div key={g.id} className="rounded-2xl border border-slate-200">
                   <GroupHeader
                     title={g.title}
                     summary={g.summary}
-                    names={open ? "" : groupPlans.map((p) => p.exam.name).join(" · ")}
                     picked={picked}
                     open={open}
                     onClick={() => setOpenGroup(open ? null : g.id)}
@@ -489,12 +618,15 @@ export default function Wizard() {
                     <div className="flex flex-col gap-2.5 border-t border-slate-200 p-3">
                       {pickable.map((p) => {
                         const on = selected.includes(p.exam.id);
+                        const rec = p.recommended;
+                        // 접수 마감이 일주일 안이면 빨갛게 보여 준다.
+                        const soon = rec !== null && diffDays(today, rec.registrationDeadline) <= 7;
                         return (
                           <button
                             key={p.exam.id}
                             type="button"
                             aria-pressed={on}
-                            onClick={() => toggleExam(p.exam.id)}
+                            onClick={() => toggle(p.exam.id)}
                             className={`rounded-xl border px-3.5 py-3 text-left transition ${
                               on ? "border-blue-600 bg-blue-50" : "border-slate-200 bg-white"
                             }`}
@@ -510,23 +642,30 @@ export default function Wizard() {
                                   </span>
                                 )}
                               </span>
-                              <span className="shrink-0 rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800">
+                              <span
+                                className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                                  p.rolling
+                                    ? "bg-blue-100 text-blue-800"
+                                    : "bg-emerald-100 text-emerald-800"
+                                }`}
+                              >
                                 {planBadge(p, hasDeadline)}
                               </span>
                             </div>
-                            {p.recommended && (
+                            {rec && (
                               <p className="mt-1 text-[13px] text-slate-600">
                                 {p.rolling ? (
                                   p.last ? (
-                                    <>늦어도 {formatDate(p.last.testDate)}까지 응시</>
+                                    <>응시 기한 {formatDate(p.last.testDate)}</>
                                   ) : (
-                                    <>원하는 날짜를 골라 응시</>
+                                    <>원하는 날짜에 응시</>
                                   )
                                 ) : (
                                   <>
-                                    시험 {formatDate(p.recommended.testDate)} ·{" "}
-                                    {g.id === "mock" ? "신청" : "접수"} 마감{" "}
-                                    {formatDate(p.recommended.registrationDeadline)}
+                                    시험 {formatDate(rec.testDate)} ·{" "}
+                                    <span className={soon ? "font-semibold text-red-600" : ""}>
+                                      {word} 마감 {formatDate(rec.registrationDeadline)}
+                                    </span>
                                   </>
                                 )}
                                 {p.exam.fee ? ` · ${p.exam.fee}` : ""}
@@ -534,13 +673,17 @@ export default function Wizard() {
                             )}
                             {p.exam.id === "toefl" && (
                               <p className="mt-1 text-xs text-amber-800">
-                                TOEFL은 2026년 1월부터 점수 체계가 바뀌었습니다. 새 점수로 인증받는 기준은
-                                국제어학원에 확인하세요.
+                                2026년 1월 점수 체계 변경 · 국제어학원 확인 필요
                               </p>
                             )}
                           </button>
                         );
                       })}
+                      {pickable.length === 0 && rest.length === 0 && (
+                        <p className="px-1 py-2 text-sm text-slate-500">
+                          지금 안내할 수 있는 일정이 없습니다.
+                        </p>
+                      )}
                       {rest.length > 0 && (
                         <div className="mt-1">
                           <p className="px-1 text-xs font-semibold text-slate-500">지금은 선택할 수 없는 시험</p>
@@ -558,20 +701,9 @@ export default function Wizard() {
                                     </span>
                                   )}
                                 </span>
-                                {p.noSchedule ? (
-                                  <a
-                                    href={p.exam.siteUrl}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="shrink-0 text-xs text-blue-700 underline underline-offset-2"
-                                  >
-                                    일정 준비 중 · 사이트 확인
-                                  </a>
-                                ) : (
-                                  <span className="shrink-0 text-xs text-slate-500">
-                                    {planBadge(p, hasDeadline)}
-                                  </span>
-                                )}
+                                <span className="shrink-0 text-xs text-slate-500">
+                                  {planBadge(p, hasDeadline)}
+                                </span>
                               </div>
                             ))}
                           </div>
@@ -590,68 +722,51 @@ export default function Wizard() {
               <GroupHeader
                 title="대체프로그램"
                 summary="시험 대신 수업 40시간 · 30만 원"
-                names={
-                  altProgram
-                    ? `접수 ${formatDate(altProgram.applyTo)}까지`
-                    : hasDeadline
-                      ? "이번 학기 일정은 아직 공지 전"
-                      : ALT_PROGRAM_COMMON.frequency
+                pill={
+                  altProgram ? (
+                    <DdayPill today={today} date={altProgram.applyTo} prefix="접수" />
+                  ) : undefined
                 }
-                picked={0}
+                picked={altChosen ? 1 : 0}
                 open={openGroup === "alt"}
                 onClick={() => setOpenGroup(openGroup === "alt" ? null : "alt")}
               />
               {openGroup === "alt" && (
-                <div className="border-t border-slate-200 p-4 text-sm">
-                  <p className="leading-relaxed text-slate-600">
-                    기준 점수를 넘기 어려울 때, 수업을 이수하면 졸업인증 자격을 주는 프로그램입니다.
-                  </p>
+                <div className="flex flex-col gap-3 border-t border-slate-200 p-3 text-sm">
                   {altProgram ? (
-                    <div className="mt-3 rounded-xl bg-slate-50 p-4">
-                      <p className="font-semibold text-slate-900">{altProgram.title}</p>
-                      <Row
-                        label="접수 기간"
-                        value={`${formatDate(altProgram.applyFrom)} ~ ${formatDate(altProgram.applyTo)}`}
-                        strong
-                      />
-                      <Row
-                        label="수업 기간"
-                        value={`${formatDate(altProgram.classFrom)} ~ ${formatDate(altProgram.classTo)}`}
-                      />
-                      <p className="mt-2 text-xs leading-relaxed text-slate-600">{altProgram.note}</p>
-                      <a
-                        href={altProgram.sourceUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mt-2 block text-xs text-blue-700 underline underline-offset-2"
-                      >
-                        근거: {altProgram.sourceLabel}
-                      </a>
-                    </div>
+                    <button
+                      type="button"
+                      aria-pressed={altChosen}
+                      onClick={() => toggle(ALT_ID)}
+                      className={`rounded-xl border px-3.5 py-3 text-left transition ${
+                        altChosen ? "border-blue-600 bg-blue-50" : "border-slate-200 bg-white"
+                      }`}
+                    >
+                      <span className="block font-bold text-slate-900">{altProgram.title}</span>
+                      <span className="mt-1 block text-[13px] text-slate-600">
+                        접수 {formatDate(altProgram.applyTo)}까지 · 수업 {formatDate(altProgram.classFrom)}
+                        ~{formatDate(altProgram.classTo)}
+                      </span>
+                    </button>
                   ) : (
-                    <p className="mt-3 rounded-xl bg-amber-50 px-4 py-3 text-amber-900">
+                    <p className="rounded-xl bg-amber-50 px-4 py-3 text-amber-900">
                       {hasDeadline
-                        ? `${term.label}에 맞는 일정은 아직 공지되지 않았습니다.`
-                        : "졸업 전 학기에 맞는 일정이 공지되면 확인하세요."}{" "}
+                        ? `${label}에 맞는 일정은 아직 공지되지 않았습니다.`
+                        : "지금 접수할 수 있는 과정이 없습니다."}{" "}
                       {ALT_PROGRAM_COMMON.frequency} 열립니다.
                     </p>
                   )}
-                  <div className="mt-3">
-                    <Row label="수강료" value={ALT_PROGRAM_COMMON.fee} />
-                  </div>
-                  <ul className="mt-2 list-disc space-y-1 pl-5 text-slate-600">
-                    <li>대상: {ALT_PROGRAM_COMMON.target}</li>
-                    <li>이수 조건: {ALT_PROGRAM_COMMON.pass}</li>
-                    <li>신청: {ALT_PROGRAM_COMMON.howToApply}</li>
-                  </ul>
-                  <a
-                    href={ALT_PROGRAM_COMMON.pageUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mt-3 block text-xs text-blue-700 underline underline-offset-2"
-                  >
-                    국제어학원 대체프로그램 안내 페이지
-                  </a>
+                  <dl className="grid grid-cols-[4.25rem_1fr] gap-x-3 gap-y-2 px-1 leading-relaxed">
+                    <dt className="text-slate-500">대상</dt>
+                    <dd className="text-slate-800">{ALT_PROGRAM_COMMON.target}</dd>
+                    <dt className="text-slate-500">이수 조건</dt>
+                    <dd className="text-slate-800">{ALT_PROGRAM_COMMON.pass}</dd>
+                    <dt className="text-slate-500">신청</dt>
+                    <dd className="text-slate-800">{ALT_PROGRAM_COMMON.howToApply}</dd>
+                    <dd className="col-start-2 mt-3">
+                      <OutLink href={altProgram ? altProgram.sourceUrl : ALT_PROGRAM_COMMON.pageUrl} />
+                    </dd>
+                  </dl>
                 </div>
               )}
             </div>
@@ -659,20 +774,24 @@ export default function Wizard() {
             <NavButtons
               onBack={() => setStep("criteria")}
               onNext={() => setStep("plan")}
-              nextLabel={selected.length > 0 ? `내 일정 만들기 (${selected.length}개)` : "시험을 선택해 주세요"}
-              nextDisabled={selected.length === 0}
+              nextLabel={
+                chosenNames.length > 0
+                  ? `내 일정 만들기 (${chosenNames.length}개)`
+                  : "인증 방법을 선택해 주세요"
+              }
+              nextDisabled={chosenNames.length === 0}
             />
           </section>
         )}
 
-        {step === "plan" && today && (
+        {step === "plan" && today && termId && (
           <section className="flex flex-col gap-5">
             <Title
               title="내 졸업인증 일정"
               sub={
                 hasDeadline
-                  ? `${term.label} 인증 기한에서 거꾸로 계산했습니다.`
-                  : "지금 볼 수 있는 가장 가까운 시험입니다."
+                  ? `${label} 인증 기한에서 거꾸로 계산했습니다.`
+                  : "지금 신청할 수 있는 가장 가까운 일정입니다. 미리 인증해 두면 졸업까지 유지됩니다."
               }
             />
             {chosenPlans.map((p) => (
@@ -685,10 +804,17 @@ export default function Wizard() {
                 onPick={(round) => setChoices((prev) => ({ ...prev, [p.exam.id]: round }))}
               />
             ))}
+            {altChosen && altProgram && <AltTimeline program={altProgram} today={today} />}
+            {chosenNames.length === 0 && (
+              <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                고른 인증 방법의 일정을 지금은 안내할 수 없습니다. 이전 화면에서 다시 선택해 주세요.
+              </p>
+            )}
             <button
               type="button"
               onClick={saveImage}
-              className="w-full rounded-xl border-2 border-blue-700 px-4 py-3.5 text-base font-bold text-blue-800"
+              disabled={chosenNames.length === 0}
+              className="w-full rounded-xl border-2 border-blue-700 px-4 py-3.5 text-base font-bold text-blue-800 disabled:border-slate-300 disabled:text-slate-400"
             >
               이미지로 저장
             </button>
@@ -702,6 +828,7 @@ export default function Wizard() {
               onBack={() => setStep("exams")}
               onNext={() => setStep("notify")}
               nextLabel="마감 알림 받기"
+              nextDisabled={chosenNames.length === 0}
             />
           </section>
         )}
@@ -710,7 +837,11 @@ export default function Wizard() {
           <section className="flex flex-col gap-5">
             <Title
               title="마감 전에 알려드립니다"
-              sub="접수 마감과 인증 신청 권장일의 14일 전, 3일 전, 당일에 메일을 보냅니다."
+              sub={
+                hasDeadline
+                  ? "접수 마감과 인증 신청 권장일의 14일 전, 3일 전, 당일에 메일을 보냅니다."
+                  : "접수 마감 14일 전, 3일 전, 당일에 메일을 보냅니다. 성적 발표일에도 한 번 알려드립니다."
+              }
             />
             {notify.status === "done" ? (
               <div className="rounded-2xl border border-emerald-300 bg-emerald-50 p-5 text-sm leading-relaxed text-emerald-900">
@@ -762,7 +893,7 @@ export default function Wizard() {
                   </p>
                 )}
                 <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-slate-600">
-                  <li>알림 받을 시험: {chosenPlans.map((p) => p.exam.name).join(", ")}</li>
+                  <li>알림 받을 일정: {chosenNames.join(", ")}</li>
                   <li>메일로 받은 링크로 내 일정을 다시 열고, 끝낸 단계를 체크할 수 있습니다.</li>
                   <li>이메일은 알림을 보내는 데만 쓰고, 언제든 끌 수 있습니다.</li>
                 </ul>
@@ -798,11 +929,27 @@ export default function Wizard() {
         >
           <div className="mx-auto flex w-full max-w-md flex-1 flex-col gap-3 overflow-y-auto p-4">
             <p className="rounded-xl bg-white px-4 py-3 text-sm font-semibold leading-relaxed text-slate-900">
-              이미지를 길게 눌러 저장해 주세요.
-              {imageView.canShare && (
-                <span className="block font-normal text-slate-600">
-                  아래 버튼으로 사진첩에 저장하거나 공유할 수도 있습니다.
-                </span>
+              {imageView.kakao ? (
+                <>
+                  카카오톡 안에서는 이미지가 저장되지 않을 수 있습니다.
+                  <span className="block font-normal text-slate-600">
+                    아래 &lsquo;다른 브라우저로 열기&rsquo;를 누르면 같은 일정이 열려 바로 저장할 수 있습니다.
+                  </span>
+                </>
+              ) : (
+                <>
+                  이미지를 길게 눌러 저장해 주세요.
+                  {imageView.canShare && (
+                    <span className="block font-normal text-slate-600">
+                      아래 버튼으로 사진첩에 저장하거나 공유할 수도 있습니다.
+                    </span>
+                  )}
+                  {imageView.inApp && !imageView.canShare && (
+                    <span className="block font-normal text-slate-600">
+                      저장이 안 되면 메뉴에서 &lsquo;다른 브라우저로 열기&rsquo;를 선택해 주세요.
+                    </span>
+                  )}
+                </>
               )}
             </p>
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -817,12 +964,20 @@ export default function Wizard() {
               type="button"
               onClick={() => setImageView(null)}
               className={`rounded-xl border border-slate-300 px-4 py-3.5 text-base font-semibold text-slate-700 ${
-                imageView.canShare || imageView.canDownload ? "" : "flex-1"
+                imageView.kakao || imageView.canShare || imageView.canDownload ? "" : "flex-1"
               }`}
             >
               닫기
             </button>
-            {imageView.canShare ? (
+            {imageView.kakao ? (
+              <button
+                type="button"
+                onClick={openOutside}
+                className="flex-1 rounded-xl bg-blue-700 px-4 py-3.5 text-base font-bold text-white"
+              >
+                다른 브라우저로 열기
+              </button>
+            ) : imageView.canShare ? (
               <button
                 type="button"
                 onClick={() => shareImage(imageView.img)}
@@ -860,17 +1015,86 @@ function Progress({ step }: { step: Step }) {
   );
 }
 
+/** 펼침 표시. 열리면 위를 향한다. */
+function Chevron({ open, className = "" }: { open: boolean; className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      aria-hidden="true"
+      className={`h-5 w-5 shrink-0 transition-transform ${open ? "rotate-180" : ""} ${className}`}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M5 7.5l5 5 5-5" />
+    </svg>
+  );
+}
+
+const PILL_TONE: Record<DdayTone, string> = {
+  red: "bg-red-100 text-red-700",
+  orange: "bg-orange-100 text-orange-800",
+  blue: "bg-blue-100 text-blue-800",
+  past: "bg-slate-100 text-slate-500",
+};
+
+function Pill({ tone, children }: { tone: DdayTone; children: React.ReactNode }) {
+  return (
+    <span
+      className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-bold tabular-nums ${PILL_TONE[tone]}`}
+    >
+      {children}
+    </span>
+  );
+}
+
+/** 디데이 알약. 7일 이하는 빨강, 14일 이하는 주황, 그보다 멀면 파랑. */
+export function DdayPill({ today, date, prefix }: { today: string; date: string; prefix?: string }) {
+  const d = ddayInfo(today, date);
+  return (
+    <Pill tone={d.tone}>
+      {prefix ? `${prefix} ` : ""}
+      {d.text}
+    </Pill>
+  );
+}
+
+/** 바깥 페이지로 가는 링크. 줄 전체를 누를 수 있다. */
+function OutLink({
+  href,
+  label = "학교 공지 바로가기",
+  className = "",
+}: {
+  href: string;
+  label?: string;
+  className?: string;
+}) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className={`block py-2 text-sm font-semibold text-blue-700 ${className}`}
+    >
+      {label} <span aria-hidden="true">↗</span>
+    </a>
+  );
+}
+
 function GroupHeader({
   title,
   summary,
-  names,
+  pill,
   picked,
   open,
   onClick,
 }: {
   title: string;
   summary: string;
-  names: string;
+  /** 제목 옆에 붙는 알약 (접수 디데이 등) */
+  pill?: React.ReactNode;
   picked: number;
   open: boolean;
   onClick: () => void;
@@ -880,12 +1104,12 @@ function GroupHeader({
       type="button"
       onClick={onClick}
       aria-expanded={open}
-      className="flex w-full items-start gap-3 p-4 text-left"
+      className="flex w-full items-center gap-3 p-4 text-left"
     >
-      <span className="mt-0.5 text-slate-400">{open ? "▾" : "▸"}</span>
       <span className="flex-1">
-        <span className="flex items-center gap-2">
+        <span className="flex flex-wrap items-center gap-2">
           <span className="text-lg font-bold text-slate-900">{title}</span>
+          {pill}
           {picked > 0 && (
             <span className="rounded-full bg-blue-600 px-2 py-0.5 text-xs font-semibold text-white">
               {picked}개 선택
@@ -893,9 +1117,63 @@ function GroupHeader({
           )}
         </span>
         <span className="mt-0.5 block text-sm text-slate-600">{summary}</span>
-        {names && <span className="mt-0.5 block text-xs text-slate-400">{names}</span>}
       </span>
+      <Chevron open={open} className="text-slate-400" />
     </button>
+  );
+}
+
+/** 일정표의 줄들. 가장 가까운 다음 일정에만 디데이를 붙이고, 지난 줄은 흐리게 한다. */
+function TimelineList({ items, today }: { items: TimelineItem[]; today: string }) {
+  return (
+    <ol className="mt-5 flex flex-col">
+      {items.map((it, i) => {
+        const pill = timelinePill(items, today, i);
+        const past = pill?.tone === "past";
+        const last = i === items.length - 1;
+        return (
+          <li key={it.label} className="flex gap-4">
+            <div className="flex flex-col items-center">
+              <span
+                className={`mt-1 h-3.5 w-3.5 rounded-full border-2 ${
+                  past
+                    ? "border-slate-300 bg-slate-300"
+                    : it.accent
+                      ? "border-blue-600 bg-blue-600"
+                      : "border-blue-600 bg-white"
+                }`}
+              />
+              {!last && <span className="w-0.5 flex-1 bg-slate-200" />}
+            </div>
+            <div className={`flex-1 ${last ? "" : "pb-5"}`}>
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className={`font-semibold ${
+                    past ? "text-slate-400" : it.accent ? "text-blue-800" : "text-slate-900"
+                  }`}
+                >
+                  {it.label}
+                </span>
+                <span className="flex shrink-0 items-center gap-2">
+                  <span
+                    className={`text-sm tabular-nums ${
+                      past ? "text-slate-400" : "font-semibold text-slate-800"
+                    }`}
+                  >
+                    {showDate(today, it.date)}
+                  </span>
+                  {pill && <Pill tone={pill.tone}>{pill.text}</Pill>}
+                </span>
+              </div>
+              {it.hint && <p className="mt-0.5 text-xs text-slate-500">{it.hint}</p>}
+              {it.link && !past && (
+                <OutLink href={it.link.url} label={it.link.label} className="!py-1.5" />
+              )}
+            </div>
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -909,7 +1187,7 @@ export function Timeline({
   plan: ExamPlan;
   today: string;
   note: string;
-  items: { label: string; date: string; hint: string; accent?: boolean }[];
+  items: TimelineItem[];
   /** 주면 "회차 바꾸기"가 나온다. 고른 회차 이름을 받는다. */
   onPick?: (round: string) => void;
 }) {
@@ -918,19 +1196,7 @@ export function Timeline({
   const canPick = onPick !== undefined && !plan.rolling && plan.feasible.length > 1;
   return (
     <div className="rounded-2xl border border-slate-200 p-5">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-lg font-bold text-slate-900">
-          {plan.exam.name}
-        </h3>
-        <a
-          href={plan.exam.siteUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="shrink-0 text-sm font-semibold text-blue-700 underline underline-offset-2"
-        >
-          {plan.exam.group === "mock" ? "신청 사이트" : "접수 사이트"}
-        </a>
-      </div>
+      <h3 className="text-lg font-bold text-slate-900">{plan.exam.name}</h3>
       <p className="mt-1 text-sm text-slate-600">{note}</p>
       {canPick && (
         <div className="mt-3">
@@ -938,9 +1204,10 @@ export function Timeline({
             type="button"
             aria-expanded={open}
             onClick={() => setOpen(!open)}
-            className="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700"
+            className="flex w-full items-center justify-between rounded-xl bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-800"
           >
-            {open ? "회차 목록 닫기" : `회차 바꾸기 · 가능한 회차 ${plan.feasible.length}개`}
+            회차 바꾸기
+            <Chevron open={open} />
           </button>
           {open && (
             <ul
@@ -951,6 +1218,7 @@ export function Timeline({
                 const on = s === plan.recommended;
                 const tag =
                   i === 0 ? "가장 빠름" : i === plan.feasible.length - 1 ? "마지막 기회" : null;
+                const round = roundLabel(s.round);
                 return (
                   <li key={s.round}>
                     <button
@@ -977,7 +1245,8 @@ export function Timeline({
                         )}
                       </span>
                       <span className="mt-0.5 block text-xs text-slate-600">
-                        {s.round} · {mock ? "신청" : "접수"} 마감 {formatDate(s.registrationDeadline)} · 성적{" "}
+                        {round ? `${round} · ` : ""}
+                        {mock ? "신청" : "접수"} 마감 {formatDate(s.registrationDeadline)} · 성적{" "}
                         {formatDate(s.scoreReleaseDate)}
                       </span>
                     </button>
@@ -988,32 +1257,18 @@ export function Timeline({
           )}
         </div>
       )}
-      <ol className="mt-5 flex flex-col">
-        {items.map((it, i) => (
-          <li key={it.label} className="flex gap-4">
-            <div className="flex flex-col items-center">
-              <span
-                className={`mt-1 h-3.5 w-3.5 rounded-full border-2 ${
-                  it.accent ? "border-blue-600 bg-blue-600" : "border-blue-600 bg-white"
-                }`}
-              />
-              {i < items.length - 1 && <span className="w-0.5 flex-1 bg-slate-200" />}
-            </div>
-            <div className="flex-1 pb-5">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className={`font-semibold ${it.accent ? "text-blue-800" : "text-slate-900"}`}>
-                  {it.label}
-                </span>
-                <span className="shrink-0 text-sm tabular-nums text-slate-700">
-                  {showDate(today, it.date)}
-                  <span className="ml-2 font-semibold text-blue-700">{dday(today, it.date)}</span>
-                </span>
-              </div>
-              <p className="text-xs text-slate-500">{it.hint}</p>
-            </div>
-          </li>
-        ))}
-      </ol>
+      <TimelineList items={items} today={today} />
+    </div>
+  );
+}
+
+/** 대체프로그램 일정표 */
+export function AltTimeline({ program, today }: { program: AltProgram; today: string }) {
+  return (
+    <div className="rounded-2xl border border-slate-200 p-5">
+      <h3 className="text-lg font-bold text-slate-900">대체프로그램</h3>
+      <p className="mt-1 text-sm text-slate-600">{ALT_NOTE}</p>
+      <TimelineList items={altTimelineItems(program)} today={today} />
     </div>
   );
 }
@@ -1092,13 +1347,20 @@ function Feature({ n, title, body }: { n: string; title: string; body: string })
   );
 }
 
-function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+function Row({
+  label,
+  value,
+  tight,
+}: {
+  label: string;
+  value: React.ReactNode;
+  /** 줄 간격을 좁힌다 (줄이 많은 표에서) */
+  tight?: boolean;
+}) {
   return (
-    <div className="flex items-baseline justify-between gap-3 py-2.5">
+    <div className={`flex items-center justify-between gap-3 ${tight ? "py-2" : "py-2.5"}`}>
       <span className="text-slate-500">{label}</span>
-      <span className={strong ? "font-bold text-blue-800" : "font-semibold text-slate-900"}>
-        {value}
-      </span>
+      <span className="font-semibold text-slate-900">{value}</span>
     </div>
   );
 }

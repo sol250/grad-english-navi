@@ -1,9 +1,25 @@
 // 일정표를 PNG 이미지로 저장한다. 외부 라이브러리 없이 캔버스에 직접 그린다.
+import type { DdayTone } from "@/lib/plan";
 
 export type ImageSection = {
   name: string;
   note: string;
-  items: { label: string; dateText: string; dday: string; hint: string; accent?: boolean }[];
+  items: {
+    label: string;
+    dateText: string;
+    /** 날짜 옆 알약 (디데이 또는 "지남"). 없으면 날짜만 그린다 */
+    pill: { text: string; tone: DdayTone } | null;
+    hint: string;
+    accent?: boolean;
+  }[];
+};
+
+/** 알약의 [바탕색, 글자색]. 화면의 알약과 같은 색이다. */
+const PILL_COLOR: Record<DdayTone, [string, string]> = {
+  red: ["#fee2e2", "#b91c1c"],
+  orange: ["#ffedd5", "#9a3412"],
+  blue: ["#dbeafe", "#1e40af"],
+  past: ["#f1f5f9", "#64748b"],
 };
 
 export type ScheduleImage = {
@@ -117,27 +133,36 @@ function drawSchedule(data: ScheduleImage): HTMLCanvasElement | null {
     cy += 24;
 
     s.items.forEach((it, j) => {
+      const past = it.pill?.tone === "past";
       const dotY = cy + 30;
-      ctx.fillStyle = it.accent ? "#1d4ed8" : "#ffffff";
-      ctx.strokeStyle = "#1d4ed8";
+      ctx.fillStyle = past ? "#cbd5e1" : it.accent ? "#1d4ed8" : "#ffffff";
+      ctx.strokeStyle = past ? "#cbd5e1" : "#1d4ed8";
       ctx.lineWidth = 5;
       ctx.beginPath();
       ctx.arc(PAD + 28, dotY, 13, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = it.accent ? "#1e40af" : "#0f172a";
+      ctx.fillStyle = past ? "#94a3b8" : it.accent ? "#1e40af" : "#0f172a";
       ctx.font = `bold 32px ${FONT}`;
       ctx.fillText(it.label, PAD + 70, cy + 42);
 
-      ctx.font = `bold 30px ${FONT}`;
-      ctx.fillStyle = "#1d4ed8";
-      const ddayW = ctx.measureText(it.dday).width;
-      ctx.fillText(it.dday, W - PAD - 8 - ddayW, cy + 42);
-      ctx.font = `30px ${FONT}`;
-      ctx.fillStyle = "#334155";
-      const dateW = ctx.measureText(it.dateText).width;
-      ctx.fillText(it.dateText, W - PAD - 8 - ddayW - 20 - dateW, cy + 42);
+      // 오른쪽 끝부터: 알약(있을 때만), 그 왼쪽에 날짜
+      let right = W - PAD - 8;
+      if (it.pill) {
+        ctx.font = `bold 26px ${FONT}`;
+        const pw = ctx.measureText(it.pill.text).width + 36;
+        const [bg, fg] = PILL_COLOR[it.pill.tone];
+        ctx.fillStyle = bg;
+        roundedRect(ctx, right - pw, cy + 11, pw, 44, 22);
+        ctx.fill();
+        ctx.fillStyle = fg;
+        ctx.fillText(it.pill.text, right - pw + 18, cy + 42);
+        right -= pw + 16;
+      }
+      ctx.font = `${past ? "" : "bold "}30px ${FONT}`;
+      ctx.fillStyle = past ? "#94a3b8" : "#1e293b";
+      ctx.fillText(it.dateText, right - ctx.measureText(it.dateText).width, cy + 42);
 
       ctx.fillStyle = "#64748b";
       ctx.font = `24px ${FONT}`;
@@ -186,6 +211,11 @@ export function isMobileDevice(): boolean {
 /** 카카오톡·네이버·인스타그램 같은 앱 안에서 열린 브라우저인지. 이런 곳은 파일 내려받기가 막혀 있다. */
 export function isInAppBrowser(): boolean {
   return /KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|Line\//i.test(navigator.userAgent);
+}
+
+/** 카카오톡 안에서 열린 브라우저인지. 여기서는 이미지를 길게 눌러도 저장되지 않는 경우가 있다. */
+export function isKakaoTalk(): boolean {
+  return /KAKAOTALK/i.test(navigator.userAgent);
 }
 
 /** 파일로 내려받는다. */

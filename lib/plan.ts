@@ -1,10 +1,13 @@
 // 규칙 기반 계산. AI를 쓰지 않는다. (설계서 F1~F3)
 import {
+  ALT_PROGRAM_COMMON,
   CRITERIA,
-  GRAD_TERMS,
   PROCESSING_DAYS,
   SCORE_VALID_YEARS,
+  certifyByOf,
+  type AltProgram,
   type CriteriaRow,
+  type CriterionKind,
   type Exam,
   type Session,
 } from "./data";
@@ -47,6 +50,24 @@ export function dday(today: string, target: string): string {
   return n > 0 ? `D-${n}` : `D+${-n}`;
 }
 
+/** 디데이 알약의 색: 7일 이하 빨강, 14일 이하 주황, 그보다 멀면 파랑, 지난 날은 회색 */
+export type DdayTone = "red" | "orange" | "blue" | "past";
+
+export function ddayInfo(today: string, target: string): { text: string; tone: DdayTone } {
+  const n = diffDays(today, target);
+  if (n < 0) return { text: "지남", tone: "past" };
+  return { text: n === 0 ? "D-DAY" : `D-${n}`, tone: n <= 7 ? "red" : n <= 14 ? "orange" : "blue" };
+}
+
+/**
+ * 회차 이름에 날짜 말고 다른 정보가 있을 때만 돌려준다.
+ * "제584회", "겨울방학 1차"는 그대로, "2026.12.06(일) 정기"처럼 날짜만 되풀이하는 이름은 null.
+ */
+export function roundLabel(round: string): string | null {
+  const rest = round.replace(/[\d.\-/()\s]|[일월화수목금토]|회차|정기|년/g, "");
+  return rest === "" ? null : round;
+}
+
 // ---------- F1. 내 기준 판정 ----------
 
 /** 그 학번의 학과(전공) 목록. 기준표가 없는 학번이면 빈 배열. */
@@ -73,26 +94,34 @@ export function judgeCriteria(year: number, dept: string | null): CriteriaResult
   return { status: "ok", row };
 }
 
+/** 기준표 값에 단위를 붙여 읽기 좋게 만든다 ("이상"은 붙이지 않는다). */
+export function criterionValue(row: CriteriaRow, kind: CriterionKind): string {
+  const points = (v: string) => (/^\d+$/.test(v) ? `${v}점` : v);
+  switch (kind) {
+    case "toeic":
+      return `${row.toeic}점`;
+    case "toeicSpeaking":
+      return row.toeicSpeaking;
+    case "opic":
+      return row.opic;
+    case "toefl":
+      return points(row.toefl);
+    case "gtelp": {
+      const m = /^Lv\.?\s*(\d)\s+(\d+)$/.exec(row.gtelp);
+      return m ? `Level ${m[1]} · ${m[2]}점` : row.gtelp;
+    }
+    case "teps":
+      return points(row.teps);
+    case "ielts":
+      return /^\d+$/.test(row.ielts) ? `${row.ielts}.0` : row.ielts;
+    case "hsk":
+      return "3급";
+  }
+}
+
 /** 시험별 내 기준을 사람이 읽는 글자로 */
 export function criterionFor(row: CriteriaRow, exam: Exam): string {
-  switch (exam.criterion) {
-    case "toeic":
-      return `${row.toeic}점 이상`;
-    case "toeicSpeaking":
-      return `${row.toeicSpeaking} 이상`;
-    case "opic":
-      return `${row.opic} 이상`;
-    case "toefl":
-      return `${row.toefl}점 이상`;
-    case "gtelp":
-      return `${row.gtelp} 이상`;
-    case "teps":
-      return `${row.teps}점 이상`;
-    case "ielts":
-      return `${row.ielts} 이상`;
-    case "hsk":
-      return "3급 이상";
-  }
+  return `${criterionValue(row, exam.criterion)} 이상`;
 }
 
 /** 이 학과에서 인정되는 시험인지 (HSK는 일부 학과에서 인정되지 않는다) */
@@ -108,9 +137,10 @@ export function deadlines(termId: string): {
   /** 처리 기간 여유를 둔 권장 신청일. 졸업이 먼 경우 null */
   applyBy: string | null;
 } {
-  const term = GRAD_TERMS.find((t) => t.id === termId) ?? GRAD_TERMS[0];
-  if (!term.certifyBy) return { certifyBy: null, applyBy: null };
-  return { certifyBy: term.certifyBy, applyBy: addDays(term.certifyBy, -PROCESSING_DAYS) };
+  // 목록에서 찾지 않고 학기 id 로 바로 계산한다. 선택지에서 사라진 지난 학기도 그대로 맞게 나온다.
+  const certifyBy = certifyByOf(termId);
+  if (!certifyBy) return { certifyBy: null, applyBy: null };
+  return { certifyBy, applyBy: addDays(certifyBy, -PROCESSING_DAYS) };
 }
 
 export type ExamPlan = {
@@ -199,7 +229,7 @@ export function planExam(exam: Exam, termId: string, today: string): ExamPlan {
   }
   // 기한이 있으면 "늦어도 이날까지"를 기준으로 안내한다. 수시 응시는 날짜를 학생이 고르므로,
   // 넘기면 안 되는 마지막 날이 가장 쓸모 있는 정보다.
-  const last = toSession(latestTest, "늦어도 이날까지 응시");
+  const last = toSession(latestTest, "응시 기한");
   return {
     exam,
     feasible: [last],
@@ -215,11 +245,25 @@ export function planExam(exam: Exam, termId: string, today: string): ExamPlan {
  * 학생이 고른 회차를 일정에 반영한다. 고르지 않았거나, 고른 회차가 더는 가능하지 않으면
  * (접수 마감이 지났거나 기한 전에 성적이 안 나오면) 가장 빠른 회차 그대로 둔다.
  * 수시 응시형은 회차가 없어 고를 수 없다.
+ *
+ * 접수를 끝냈다고 체크한 회차는 접수 마감이 지나도 그대로 보여 준다 (성적 발표 2주 뒤까지).
+ * 그렇게 하지 않으면 접수한 다음 날부터 다음 회차 일정이 나온다.
  */
-export function applyChoice(plan: ExamPlan, round: string | undefined): ExamPlan {
+export function applyChoice(
+  plan: ExamPlan,
+  round: string | undefined,
+  kept?: { today: string; registered: boolean },
+): ExamPlan {
   if (!round || plan.rolling) return plan;
   const picked = plan.feasible.find((s) => s.round === round);
-  return picked ? { ...plan, recommended: picked } : plan;
+  if (picked) return { ...plan, recommended: picked };
+  if (kept?.registered) {
+    const mine = plan.exam.sessions.find(
+      (s) => s.round === round && addDays(s.scoreReleaseDate, 14) >= kept.today,
+    );
+    if (mine) return { ...plan, recommended: mine };
+  }
+  return plan;
 }
 
 /** 시험 카드에 붙는 한 줄 상태 */
@@ -229,28 +273,29 @@ export function planBadge(plan: ExamPlan, hasDeadline: boolean): string {
     if (plan.notAnnounced) return "일정 공지 전";
     return hasDeadline ? "기한 전 성적 불가" : "신청 가능한 회차 없음";
   }
-  if (plan.rolling) return "수시 응시 가능";
+  if (plan.rolling) return "수시 응시";
   return hasDeadline ? `응시 기회 ${plan.feasible.length}회` : "지금 신청 가능";
 }
 
 /** 일정표 위에 붙는 한 줄 설명 */
 export function planNote(plan: ExamPlan, hasDeadline: boolean): string {
-  // 고른 회차가 가능한 회차 중 몇 번째인지 (고르지 않았으면 0)
-  const at = plan.recommended ? Math.max(0, plan.feasible.indexOf(plan.recommended)) : 0;
+  const rec = plan.recommended;
+  // 고른 회차가 가능한 회차 중 몇 번째인지. 접수 마감이 지난(이미 접수한) 회차면 -1.
+  const at = rec ? plan.feasible.indexOf(rec) : 0;
   if (!hasDeadline) {
     if (plan.rolling) return "수시 응시 · 원하는 날짜에 응시할 수 있습니다";
+    if (at < 0) return "접수한 회차입니다";
     return at === 0 ? "지금 신청할 수 있는 가장 가까운 회차입니다" : "직접 고른 회차입니다";
   }
   if (plan.rolling) {
-    return plan.last
-      ? `수시 응시 · 늦어도 ${formatDate(plan.last.testDate)}까지 응시해야 권장일 전에 성적이 나옵니다`
-      : "수시 응시";
+    return plan.last ? `수시 응시 · 응시 기한 ${formatDate(plan.last.testDate)}` : "수시 응시";
   }
-  const retakes = plan.feasible.length - 1 - at;
+  // 이 회차 뒤에 남은 회차 수
+  const retakes = rec
+    ? plan.feasible.filter((s) => s.registrationDeadline > rec.registrationDeadline).length
+    : 0;
   if (retakes > 0) {
-    return `이 회차에 응시하면 재응시 기회가 ${retakes}회 남습니다 · 마지막 기회 ${
-      plan.last ? formatDate(plan.last.testDate) : ""
-    }`;
+    return `재응시 기회 ${retakes}회 · 마지막 기회 ${plan.last ? formatDate(plan.last.testDate) : ""}`;
   }
   return "재응시 기회가 없는 마지막 회차입니다";
 }
@@ -258,8 +303,11 @@ export function planNote(plan: ExamPlan, hasDeadline: boolean): string {
 export type TimelineItem = {
   label: string;
   date: string;
+  /** 날짜 아래 작은 설명. 없으면 빈 글자 */
   hint: string;
   accent?: boolean;
+  /** 그 줄에서 바로 갈 수 있는 바깥 페이지 (접수 사이트, 학교 공지) */
+  link?: { label: string; url: string };
 };
 
 /** 추천 회차 기준 일정표. 화면과 저장용 이미지가 같은 값을 쓴다. */
@@ -275,29 +323,34 @@ export function timelineItems(
   // 수시 응시형이고 기한이 있으면 "늦어도 이날까지" 일정이다.
   const latest = plan.rolling && plan.last !== null;
   const items: TimelineItem[] = [];
+  const site = {
+    label: mock ? "신청 사이트 바로가기" : "접수 사이트 바로가기",
+    url: plan.exam.siteUrl,
+  };
   // 수시 응시형인데 며칠 전까지 접수해야 하는지 모르면 접수 줄을 넣지 않는다.
-  if (!plan.rolling || plan.exam.rolling?.registerLeadDays != null) {
+  const hasRegister = !plan.rolling || plan.exam.rolling?.registerLeadDays != null;
+  if (hasRegister) {
     items.push({
-      label: latest ? "늦어도 접수" : mock ? "신청 마감" : "접수 마감",
+      label: latest ? "접수 기한" : mock ? "신청 마감" : "접수 마감",
       date: s.registrationDeadline,
-      hint: latest
-        ? "정기 접수 기준 · 자리가 일찍 찰 수 있으니 미리 접수"
-        : mock
-          ? "교내 모의시험 사이트에서 신청"
-          : "시험 접수 사이트에서 신청",
+      hint: latest ? "자리가 일찍 찰 수 있어 미리 접수 권장" : "",
+      link: site,
     });
   }
+  const round = roundLabel(s.round);
   items.push(
     {
-      label: latest ? "늦어도 응시" : "시험일",
+      label: latest ? "응시 기한" : "시험일",
       date: s.testDate,
       hint: s.altTestDate
-        ? `${s.round} · ${formatDate(s.testDate)} 또는 ${formatDate(s.altTestDate)} 중 선택`
+        ? `${round ? `${round} · ` : ""}${formatDate(s.testDate)} 또는 ${formatDate(s.altTestDate)} 중 선택`
         : latest
-          ? "이날까지 응시하면 권장일 전에 성적이 나옵니다 · 일찍 볼수록 재응시 여유"
+          ? "이날까지 응시하면 권장일 전에 성적이 나옵니다"
           : plan.rolling
             ? "가장 빠른 응시 기준"
-            : s.round,
+            : (round ?? ""),
+      // 접수 줄이 없는 시험은 여기에 접수 사이트를 단다.
+      link: hasRegister ? undefined : site,
     },
     {
       label: mock ? "성적 공개" : "성적 발표",
@@ -331,4 +384,40 @@ export function timelineItems(
     });
   }
   return items;
+}
+
+/**
+ * 일정표에서 날짜 옆에 붙일 알약. 지난 줄은 "지남", 앞으로 올 줄 가운데 가장 가까운 한 줄만
+ * 디데이를 붙인다. 나머지 줄은 날짜만 보여 준다.
+ */
+export function timelinePill(
+  items: TimelineItem[],
+  today: string,
+  index: number,
+): { text: string; tone: DdayTone } | null {
+  const it = items[index];
+  if (it.date < today) return { text: "지남", tone: "past" };
+  return index === items.findIndex((x) => x.date >= today) ? ddayInfo(today, it.date) : null;
+}
+
+/** 대체프로그램 일정표 위에 붙는 한 줄 */
+export const ALT_NOTE = `대상: ${ALT_PROGRAM_COMMON.target}`;
+
+/** 대체프로그램 일정표. 시험과 달리 접수 → 수업 → 이수 순서다. */
+export function altTimelineItems(p: AltProgram): TimelineItem[] {
+  return [
+    {
+      label: "접수 마감",
+      date: p.applyTo,
+      hint: ALT_PROGRAM_COMMON.howToApply,
+      link: { label: "학교 공지 바로가기", url: p.sourceUrl },
+    },
+    { label: "수업 시작", date: p.classFrom, hint: `수강료 ${ALT_PROGRAM_COMMON.fee}` },
+    {
+      label: "수업 종료",
+      date: p.classTo,
+      hint: `${ALT_PROGRAM_COMMON.pass} · 이수 후 인증 확인`,
+      accent: true,
+    },
+  ];
 }

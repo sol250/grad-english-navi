@@ -45,12 +45,9 @@ export async function registerSubscriber(input: {
   for (const exam of input.exams) {
     const steps = { ...before[exam] };
     const round = input.choices[exam];
-    // 다른 회차로 바꿨으면 예전 회차의 체크는 지운다.
-    if (round !== steps.round) {
-      progress[exam] = round ? { round } : {};
-    } else {
-      progress[exam] = steps;
-    }
+    // 다른 회차로 바꿨으면 예전 회차의 체크는 지운다. 회차가 처음 기록되는 경우는 체크를 그대로 둔다.
+    if (round && steps.round && round !== steps.round) progress[exam] = { round };
+    else progress[exam] = round ? { ...steps, round } : steps;
     if (Object.keys(progress[exam]).length === 0) delete progress[exam];
   }
   const settings = {

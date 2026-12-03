@@ -1,8 +1,8 @@
 // 알림 메일. 무엇을 언제 보낼지 정하고 보낸다. 서버에서만 쓴다.
-import { buildExams } from "@/lib/data";
+import { ALT_ID, ALT_PROGRAM_COMMON, altProgramFor, buildExams } from "@/lib/data";
 import type { ScheduleData } from "@/lib/db";
 import { sendMail } from "@/lib/mail";
-import { applyChoice, deadlines, diffDays, formatDate, planExam } from "@/lib/plan";
+import { applyChoice, deadlines, diffDays, formatDate, planExam, roundLabel } from "@/lib/plan";
 import {
   activeSubscribers,
   claimNotification,
@@ -37,7 +37,19 @@ export function dueReminders(sub: Subscriber, schedule: ScheduleData, today: str
   for (const exam of exams) {
     const done = sub.progress?.[exam.id] ?? {};
     const mock = exam.group === "mock";
-    if (!mock && !done.applied) needsApply = true;
+    if (!mock && !done.applied) {
+      needsApply = true;
+      // 졸업이 먼 학생은 권장일이 없다. 대신 일정에 넣은 회차의 성적 발표일에 한 번 알린다.
+      const mine = !applyBy && done.round ? exam.sessions.find((s) => s.round === done.round) : null;
+      if (mine && mine.scoreReleaseDate === today) {
+        out.push({
+          kind: "apply",
+          targetKey: `score:${exam.id}:${mine.scoreReleaseDate}`,
+          title: `${exam.name} 성적 발표일`,
+          line: `${exam.name} 성적 발표일입니다. 응시했다면 성적을 확인하고, 기준을 넘었으면 바로 인증 신청하세요. 성적은 응시일부터 2년 안에 신청해야 합니다. (학사행정 > 외국어능력졸업인증신청)`,
+        });
+      }
+    }
     if (done.registered) continue;
     // 학생이 직접 고른 회차가 있으면 그 회차의 마감을 알린다.
     const plan = applyChoice(planExam(exam, sub.term_id, today), done.round);
@@ -50,14 +62,40 @@ export function dueReminders(sub: Subscriber, schedule: ScheduleData, today: str
     if (!REMIND_DAYS.includes(left)) continue;
     const word = mock ? "신청" : "접수";
     const dTag = left === 0 ? "D-DAY" : `D-${left}`;
+    const round = roundLabel(s.round);
     out.push({
       kind: "register",
       targetKey: `${exam.id}:${s.registrationDeadline}:${left}`,
-      title: plan.rolling ? `${exam.name} 늦어도 접수해야 하는 날 ${dTag}` : `${exam.name} ${word} 마감 ${dTag}`,
+      title: plan.rolling ? `${exam.name} 접수 기한 ${dTag}` : `${exam.name} ${word} 마감 ${dTag}`,
       line: plan.rolling
-        ? `${exam.name}은 수시 응시입니다. 늦어도 접수해야 하는 날이 ${dLabel(left)}: ${formatDate(s.registrationDeadline)} (늦어도 ${formatDate(s.testDate)}까지 응시)`
-        : `${exam.name} ${word} 마감이 ${dLabel(left)}: ${formatDate(s.registrationDeadline)} (${s.round}, 시험일 ${formatDate(s.testDate)})`,
+        ? `${exam.name}은 수시 응시입니다. 접수 기한이 ${dLabel(left)}: ${formatDate(s.registrationDeadline)} (응시 기한 ${formatDate(s.testDate)})`
+        : `${exam.name} ${word} 마감이 ${dLabel(left)}: ${formatDate(s.registrationDeadline)} (${round ? `${round}, ` : ""}시험일 ${formatDate(s.testDate)})`,
     });
+  }
+
+  // 대체프로그램: 접수 마감 14일·3일 전과 당일, 그리고 수업 시작 전날
+  if (sub.exams.includes(ALT_ID)) {
+    const done = sub.progress?.[ALT_ID] ?? {};
+    const program = altProgramFor(schedule, sub.term_id, today, done.round);
+    if (program) {
+      const left = diffDays(today, program.applyTo);
+      if (!done.registered && REMIND_DAYS.includes(left)) {
+        out.push({
+          kind: "register",
+          targetKey: `${ALT_ID}:${program.applyTo}:${left}`,
+          title: `대체프로그램 접수 마감 ${left === 0 ? "D-DAY" : `D-${left}`}`,
+          line: `대체프로그램 접수 마감이 ${dLabel(left)}: ${formatDate(program.applyTo)} (${ALT_PROGRAM_COMMON.howToApply})`,
+        });
+      }
+      if (!done.taken && diffDays(today, program.classFrom) === 1) {
+        out.push({
+          kind: "register",
+          targetKey: `${ALT_ID}:class:${program.classFrom}`,
+          title: "대체프로그램 수업 시작 D-1",
+          line: `대체프로그램 수업이 내일 시작합니다: ${formatDate(program.classFrom)} ~ ${formatDate(program.classTo)} (${ALT_PROGRAM_COMMON.pass})`,
+        });
+      }
+    }
   }
 
   if (needsApply && applyBy) {

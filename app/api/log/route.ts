@@ -1,4 +1,4 @@
-import { ADMISSION_YEARS, GRAD_TERMS, buildExams } from "@/lib/data";
+import { ADMISSION_YEARS, ALT_ID, buildExams, validTermId } from "@/lib/data";
 import { db, dbConfigured } from "@/lib/db";
 
 /** 기록하는 단계 이름. 화면 단계와, 알림 등록을 마친 순간이다. */
@@ -31,7 +31,7 @@ export async function POST(request: Request) {
   const step = typeof body.step === "string" && STEPS.has(body.step) ? body.step : null;
   if (!visit || !step) return done();
 
-  const known = new Set<string>(buildExams(null, "global").map((e) => e.id));
+  const known = new Set<string>([...buildExams(null, "global").map((e) => e.id), ALT_ID]);
   const exams = Array.isArray(body.exams)
     ? [...new Set(body.exams.filter((x): x is string => typeof x === "string" && known.has(x)))]
     : [];
@@ -44,10 +44,7 @@ export async function POST(request: Request) {
         admission_year:
           typeof body.year === "number" && ADMISSION_YEARS.includes(body.year) ? body.year : null,
         dept: typeof body.dept === "string" ? body.dept.slice(0, 100) : null,
-        term_id:
-          typeof body.termId === "string" && GRAD_TERMS.some((t) => t.id === body.termId)
-            ? body.termId
-            : null,
+        term_id: validTermId(body.termId) ? body.termId : null,
         exams,
       });
   } catch {

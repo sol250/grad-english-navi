@@ -1,4 +1,4 @@
-import { ADMISSION_YEARS, GRAD_TERMS, buildExams } from "@/lib/data";
+import { ADMISSION_YEARS, ALT_ID, LATER_TERM, buildExams, validTermId } from "@/lib/data";
 import { dbConfigured } from "@/lib/db";
 import { mailConfigured, sendMail } from "@/lib/mail";
 import { baseUrlOf } from "@/lib/reminders";
@@ -35,12 +35,13 @@ export async function POST(request: Request) {
   if (typeof body.year !== "number" || !ADMISSION_YEARS.includes(body.year)) {
     return fail(400, "학번을 다시 선택해 주세요.");
   }
-  if (!GRAD_TERMS.some((t) => t.id === body.termId)) {
-    return fail(400, "졸업 예정 학기를 다시 선택해 주세요.");
+  const termId = body.termId;
+  if (!validTermId(termId)) {
+    return fail(400, "졸업 예정 시기를 다시 선택해 주세요.");
   }
-  const known = new Set<string>(buildExams(null, "global").map((e) => e.id));
+  const known = new Set<string>([...buildExams(null, "global").map((e) => e.id), ALT_ID]);
   const exams = [...new Set(body.exams ?? [])].filter((id) => known.has(id));
-  if (exams.length === 0) return fail(400, "알림을 받을 시험을 하나 이상 선택해 주세요.");
+  if (exams.length === 0) return fail(400, "알림을 받을 인증 방법을 하나 이상 선택해 주세요.");
   const dept = typeof body.dept === "string" ? body.dept.slice(0, 100) : null;
 
   try {
@@ -48,7 +49,7 @@ export async function POST(request: Request) {
       email,
       admissionYear: body.year,
       dept,
-      termId: body.termId as string,
+      termId,
       exams,
       choices: cleanChoices(body.choices, exams),
     });
@@ -65,7 +66,9 @@ export async function POST(request: Request) {
         "졸업 영어인증 알림을 등록했습니다.",
         "",
         "아래 링크에서 내 일정을 다시 열고, 접수·응시·성적 확인·인증 신청을 체크할 수 있습니다.",
-        "접수 마감과 인증 신청 권장일의 14일 전, 3일 전, 당일에 알려드립니다.",
+        termId === LATER_TERM
+          ? "접수 마감 14일 전, 3일 전, 당일과 성적 발표일에 알려드립니다."
+          : "접수 마감과 인증 신청 권장일의 14일 전, 3일 전, 당일에 알려드립니다.",
         "",
         "이 링크는 본인 전용 주소입니다. 다른 사람에게 전달하지 마세요.",
       ],

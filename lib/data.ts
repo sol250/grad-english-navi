@@ -7,10 +7,10 @@ import type { ScheduleData } from "./db";
 
 export { CRITERIA, type CriteriaRow } from "./criteria.generated";
 
-/** 기준표 출처 (학사안내 > 졸업 > 학번별 졸업인증 기준점수) */
+/** 기준표 출처 (국제어학원 > 외국어졸업인증제. 학번별 기준표를 바로 받을 수 있는 페이지) */
 export const CRITERIA_SOURCE = {
-  label: "가천대학교 학번별 외국어능력 졸업인증 기준점수",
-  url: "https://www.gachon.ac.kr/kor/3219/subview.do",
+  label: "가천대학교 국제어학원 학번별 졸업인증 기준점수",
+  url: "https://www.gachon.ac.kr/languagecenter/2460/subview.do",
 };
 
 export const ADMISSION_YEARS = [26, 25, 24, 23, 22, 21, 20, 19, 18, 17];
@@ -25,11 +25,54 @@ export type GradTerm = {
   certifyBy: string | null;
 };
 
-export const GRAD_TERMS: GradTerm[] = [
-  { id: "2027-02", label: "2027년 2월 졸업", certifyBy: "2026-12-31" },
-  { id: "2027-08", label: "2027년 8월 졸업", certifyBy: "2027-06-30" },
-  { id: "later", label: "2028년 이후", certifyBy: null },
-];
+/** 졸업이 아직 먼 경우의 id. 인증 기한이 없어 가장 가까운 회차로 안내한다. */
+export const LATER_TERM = "later";
+
+/** 졸업 학기 id 로 쓸 수 있는 값인지 ("2027-02", "2027-08", "later") */
+export function validTermId(id: unknown): id is string {
+  return typeof id === "string" && (id === LATER_TERM || /^\d{4}-(02|08)$/.test(id));
+}
+
+/**
+ * 졸업 학기의 인증 기한. 학사안내 규칙을 그대로 계산한다:
+ * 2월 졸업은 직전년도 12월 말, 8월 졸업은 그 해 6월 말. 졸업이 먼 경우는 null.
+ */
+export function certifyByOf(termId: string): string | null {
+  const m = /^(\d{4})-(02|08)$/.exec(termId);
+  if (!m) return null;
+  const y = Number(m[1]);
+  return m[2] === "02" ? `${y - 1}-12-31` : `${y}-06-30`;
+}
+
+/**
+ * 오늘 고를 수 있는 졸업 학기. 인증 기한이 지나지 않은 가장 가까운 두 학기와 "그 이후".
+ * 날짜로 계산하므로 해가 바뀌어도 코드를 고칠 필요가 없다 (1월 1일, 7월 1일에 한 칸씩 넘어간다).
+ */
+export function gradTerms(today: string): GradTerm[] {
+  const y = Number(today.slice(0, 4));
+  const ids: string[] = [];
+  for (let yy = y; yy <= y + 2; yy += 1) ids.push(`${yy}-02`, `${yy}-08`);
+  const first = ids.findIndex((id) => (certifyByOf(id) as string) >= today);
+  const open = ids.slice(first, first + 2);
+  const next = ids[first + 2];
+  const later = next.endsWith("-02")
+    ? `${next.slice(0, 4)}년 이후 졸업`
+    : `${next.slice(0, 4)}년 8월 이후 졸업`;
+  return [
+    ...open.map((id) => ({
+      id,
+      label: `${id.slice(0, 4)}년 ${Number(id.slice(5))}월 졸업`,
+      certifyBy: certifyByOf(id),
+    })),
+    { id: LATER_TERM, label: later, certifyBy: null },
+  ];
+}
+
+/** 저장된 졸업 학기 id 를 화면에 보이는 이름으로. 선택지에서 사라진 지난 학기도 그대로 읽힌다. */
+export function termLabel(termId: string, today: string): string {
+  if (/^\d{4}-(02|08)$/.test(termId)) return `${termId.slice(0, 4)}년 ${Number(termId.slice(5))}월 졸업`;
+  return gradTerms(today)[2].label;
+}
 
 /**
  * 인증 처리 여유(일). 공지에 "신청 후 3~5일 뒤 확인" / "일주일 후 확인"으로 나와 있어
@@ -42,11 +85,11 @@ export const SCORE_VALID_YEARS = 2;
 
 /** 성적 인정 조건 (국제어학원 "학사행정 신청방법" 공지) */
 export const SCORE_RULES = [
-  "재학 중에 응시한 시험만 인정됩니다.",
-  "응시일로부터 2년이 지나지 않은 성적이어야 합니다.",
-  "정기시험 성적표만 가능합니다. (특별시험·기관 토플 등 불가)",
-  "전공이 정해지기 전인 학부·계열 소속은 신청할 수 없습니다.",
-  "편입·외국인 전형 등 면제 대상이 따로 있습니다.",
+  "입학 후에 본 시험만 인정됩니다.",
+  "응시일부터 2년 이내 성적만 인정됩니다.",
+  "정기시험만 인정됩니다. (특별시험 불가)",
+  "학부·계열 소속은 전공 배정 후 신청합니다.",
+  "편입·외국인 전형 등은 면제될 수 있습니다.",
 ];
 
 export type ExamId =
@@ -66,8 +109,8 @@ export type ExamId =
 export type ExamGroupId = "official" | "mock";
 
 export const EXAM_GROUPS: { id: ExamGroupId; title: string; summary: string }[] = [
-  { id: "official", title: "공인시험", summary: "정기시험 성적표로 직접 인증 신청" },
-  { id: "mock", title: "교내 모의시험", summary: "5,000원부터 · 기준을 넘으면 자동 인증" },
+  { id: "official", title: "공인시험", summary: "정기시험 성적으로 인증 신청" },
+  { id: "mock", title: "교내 모의시험", summary: "5,000원부터 · 기준 넘으면 자동 인증" },
 ];
 
 /** 어떤 기준 점수를 적용하는지 */
@@ -232,6 +275,9 @@ export function buildExams(schedule: ScheduleData | null, campus: Campus): Exam[
   });
 }
 
+/** 대체프로그램을 일정에 넣었을 때 쓰는 id (시험 id 와 같은 자리에 저장한다) */
+export const ALT_ID = "alt-program";
+
 /** 졸업인증 대체프로그램 (국제어학원 공지) */
 export type AltProgram = {
   title: string;
@@ -248,9 +294,9 @@ export type AltProgram = {
 
 export const ALT_PROGRAM_COMMON = {
   fee: "300,000원",
-  target: "기준 점수에 못 미친 3학년 이상 재학생 (휴학생·초과학기자 가능)",
-  pass: "40시간 중 34시간 이상 출석 + 최종 성적 70점 이상",
-  howToApply: "학사행정 > 학적관리 > 학생화면 > 외국어능력 졸업인증대체프로그램신청",
+  target: "기준 점수에 못 미친 3학년 이상 (휴학생·초과학기자 가능)",
+  pass: "34시간 이상 출석, 최종 성적 70점 이상",
+  howToApply: "학사행정 > 학적관리 > 외국어능력 졸업인증대체프로그램신청",
   frequency: "매년 4번 (1학기, 여름방학, 2학기, 겨울방학)",
   pageUrl: "https://www.gachon.ac.kr/languagecenter/2461/subview.do",
 };
@@ -264,16 +310,26 @@ export function altProgramFor(
   schedule: ScheduleData | null,
   termId: string,
   today: string,
+  /**
+   * 학생이 이미 일정에 넣은 과정의 접수 마감일. 주면 접수가 끝난 뒤에도 그 과정을 돌려준다
+   * (내 일정과 알림에서 쓴다).
+   */
+  pinned?: string,
 ): AltProgram | undefined {
   const rows = schedule?.programs ?? [];
-  if (rows.length === 0) return ALT_PROGRAMS[termId];
-  const term = GRAD_TERMS.find((t) => t.id === termId);
+  if (rows.length === 0) {
+    const p = ALT_PROGRAMS[termId];
+    if (!p) return undefined;
+    return p.applyTo >= today || p.applyTo === pinned ? p : undefined;
+  }
   // "2027-02" 같은 학기는 그 달 15일 전에 수업이 끝나야 한다. 졸업이 먼 경우는 제한이 없다.
-  const finishBy = /^\d{4}-\d{2}$/.test(termId) ? `${termId}-15` : null;
-  const open = rows
-    .filter((p) => p.apply_to >= today && (finishBy === null || p.class_to < finishBy))
+  const finishBy = certifyByOf(termId) ? `${termId}-15` : null;
+  const fit = rows
+    .filter((p) => finishBy === null || p.class_to < finishBy)
     .sort((a, b) => a.apply_to.localeCompare(b.apply_to));
-  const p = open[0];
+  const p =
+    (pinned ? fit.find((x) => x.apply_to === pinned) : undefined) ??
+    fit.find((x) => x.apply_to >= today);
   if (!p) return undefined;
   return {
     title: p.title,
@@ -281,10 +337,9 @@ export function altProgramFor(
     applyTo: p.apply_to,
     classFrom: p.class_from,
     classTo: p.class_to,
-    note:
-      finishBy && term
-        ? `수업이 ${Number(p.class_to.slice(5, 7))}월 ${Number(p.class_to.slice(8, 10))}일에 끝나서 ${term.label} 전에 이수할 수 있습니다. 이수 후 승인까지 걸리는 기간은 공지에서 확인하세요.`
-        : "지금 접수할 수 있는 과정입니다.",
+    note: finishBy
+      ? `수업이 ${Number(p.class_to.slice(5, 7))}월 ${Number(p.class_to.slice(8, 10))}일에 끝나서 ${termLabel(termId, today)} 전에 이수할 수 있습니다. 승인까지 걸리는 기간은 공지에서 확인하세요.`
+      : "지금 접수할 수 있는 과정입니다.",
     sourceLabel: DB_SOURCE,
     sourceUrl: p.source_url ?? ALT_PROGRAM_COMMON.pageUrl,
   };

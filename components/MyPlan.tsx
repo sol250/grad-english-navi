@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { Notice, Timeline } from "@/components/Wizard";
-import { GRAD_TERMS, buildExams } from "@/lib/data";
+import { AltTimeline, Notice, Timeline } from "@/components/Wizard";
+import { ALT_ID, altProgramFor, buildExams, termLabel } from "@/lib/data";
 import type { ScheduleData } from "@/lib/db";
 import {
   applyChoice,
@@ -18,7 +18,13 @@ import {
   planNote,
   timelineItems,
 } from "@/lib/plan";
-import { PROGRESS_STEPS, stepLabel, type MyInfo, type ProgressStep } from "@/lib/progress";
+import {
+  PROGRESS_STEPS,
+  stepLabel,
+  type MyInfo,
+  type PlanKind,
+  type ProgressStep,
+} from "@/lib/progress";
 
 type Loaded = { me: MyInfo; schedule: ScheduleData | null; today: string };
 
@@ -64,7 +70,14 @@ export default function MyPlan() {
     if (!data) return [];
     return buildExams(data.schedule, "global")
       .filter((e) => data.me.exams.includes(e.id))
-      .map((e) => applyChoice(planExam(e, data.me.termId, data.today), data.me.progress[e.id]?.round));
+      .map((e) => {
+        const done = data.me.progress[e.id];
+        // 접수를 끝낸 회차는 접수 마감이 지나도 그대로 보여 준다.
+        return applyChoice(planExam(e, data.me.termId, data.today), done?.round, {
+          today: data.today,
+          registered: done?.registered === true,
+        });
+      });
   }, [data]);
 
   async function save(body: { progress?: MyInfo["progress"]; unsubscribe?: boolean }) {
@@ -144,8 +157,11 @@ function Body({
   onSave: (body: { unsubscribe: boolean }) => void;
 }) {
   const { me, today } = data;
-  const term = GRAD_TERMS.find((t) => t.id === me.termId) ?? GRAD_TERMS[0];
   const { certifyBy, applyBy } = deadlines(me.termId);
+  const altOn = me.exams.includes(ALT_ID);
+  const altProgram = altOn
+    ? altProgramFor(data.schedule, me.termId, today, me.progress[ALT_ID]?.round)
+    : undefined;
   const hasDeadline = certifyBy !== null && applyBy !== null;
   const criteria = judgeCriteria(me.admissionYear, me.dept);
   const row = criteria.status === "ok" ? criteria.row : null;
@@ -154,7 +170,7 @@ function Body({
     <>
       <div className="rounded-2xl bg-blue-700 p-5 text-white">
         <p className="text-sm text-blue-100">
-          {me.admissionYear}학번{me.dept ? ` · ${me.dept}` : ""} · {term.label}
+          {me.admissionYear}학번{me.dept ? ` · ${me.dept}` : ""} · {termLabel(me.termId, today)}
         </p>
         {certifyBy && applyBy ? (
           <>
@@ -165,12 +181,16 @@ function Body({
             </p>
           </>
         ) : (
-          <p className="mt-2 text-xl font-bold">졸업 학기가 정해지면 기한을 계산해 드립니다</p>
+          <>
+            <p className="mt-2 text-xl font-bold">미리 인증해 두면 졸업까지 유지됩니다</p>
+            <p className="mt-1 text-sm text-blue-100">
+              성적은 응시일부터 2년 안에 인증 신청해야 합니다. 성적이 나오면 바로 신청하세요.
+            </p>
+          </>
         )}
       </div>
 
       {plans.map((p) => {
-        const mock = p.exam.group === "mock";
         const done = me.progress[p.exam.id] ?? {};
         return (
           <section key={p.exam.id} className="flex flex-col gap-3">
@@ -203,30 +223,36 @@ function Body({
                 </a>
               </div>
             )}
-            <div className="grid grid-cols-4 gap-2" role="group" aria-label={`${p.exam.name} 진행 체크`}>
-              {PROGRESS_STEPS.map((step) => {
-                const on = done[step] === true;
-                return (
-                  <button
-                    key={step}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => onToggle(p.exam.id, step)}
-                    className={`rounded-xl border px-1 py-2.5 text-sm font-semibold transition ${
-                      on
-                        ? "border-emerald-600 bg-emerald-600 text-white"
-                        : "border-slate-300 bg-white text-slate-700"
-                    }`}
-                  >
-                    {on ? "✓ " : ""}
-                    {stepLabel(step, mock)}
-                  </button>
-                );
-              })}
-            </div>
+            <Checks
+              name={p.exam.name}
+              kind={p.exam.group}
+              done={done}
+              onToggle={(step) => onToggle(p.exam.id, step)}
+            />
           </section>
         );
       })}
+
+      {altOn && (
+        <section className="flex flex-col gap-3">
+          {altProgram ? (
+            <AltTimeline program={altProgram} today={today} />
+          ) : (
+            <div className="rounded-2xl border border-slate-200 p-5">
+              <h3 className="text-lg font-bold text-slate-900">대체프로그램</h3>
+              <p className="mt-2 text-sm text-slate-600">
+                지금 안내할 수 있는 과정이 없습니다. 새 일정이 올라오면 이 화면에 나타납니다.
+              </p>
+            </div>
+          )}
+          <Checks
+            name="대체프로그램"
+            kind="alt"
+            done={me.progress[ALT_ID] ?? {}}
+            onToggle={(step) => onToggle(ALT_ID, step)}
+          />
+        </section>
+      )}
 
       <p className="text-xs leading-relaxed text-slate-500">
         끝낸 단계를 누르면 저장됩니다. 체크한 단계는 더 이상 알리지 않습니다.
@@ -242,7 +268,9 @@ function Body({
         <p className="mt-1">
           {me.unsubscribed
             ? "지금은 알림이 꺼져 있습니다."
-            : "접수 마감과 인증 신청 권장일의 14일 전, 3일 전, 당일에 메일을 보냅니다."}
+            : hasDeadline
+              ? "접수 마감과 인증 신청 권장일의 14일 전, 3일 전, 당일에 메일을 보냅니다."
+              : "접수 마감 14일 전, 3일 전, 당일과 성적 발표일에 메일을 보냅니다."}
         </p>
         <button
           type="button"
@@ -254,5 +282,42 @@ function Body({
         </button>
       </div>
     </>
+  );
+}
+
+/** 끝낸 단계를 누르는 단추 네 개 */
+function Checks({
+  name,
+  kind,
+  done,
+  onToggle,
+}: {
+  name: string;
+  kind: PlanKind;
+  done: Partial<Record<ProgressStep, boolean>>;
+  onToggle: (step: ProgressStep) => void;
+}) {
+  return (
+    <div className="grid grid-cols-4 gap-2" role="group" aria-label={`${name} 진행 체크`}>
+      {PROGRESS_STEPS.map((step) => {
+        const on = done[step] === true;
+        return (
+          <button
+            key={step}
+            type="button"
+            aria-pressed={on}
+            onClick={() => onToggle(step)}
+            className={`rounded-xl border px-1 py-2.5 text-sm font-semibold transition ${
+              on
+                ? "border-emerald-600 bg-emerald-600 text-white"
+                : "border-slate-300 bg-white text-slate-700"
+            }`}
+          >
+            {on ? "✓ " : ""}
+            {stepLabel(step, kind)}
+          </button>
+        );
+      })}
+    </div>
   );
 }
