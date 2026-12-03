@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ScheduleData } from "@/lib/db";
 import { suggestEmail } from "@/lib/emailTypo";
 import {
@@ -119,6 +119,38 @@ export default function Wizard() {
     .map((p) => applyChoice(p, choices[p.exam.id]));
 
   const canSubmitInput = year !== null && (dept !== null || !hasTable);
+
+  // 익명 사용 기록. 어느 단계까지 갔는지와 고른 학번·학과·시험만 남긴다 (이메일·이름은 남기지 않는다).
+  const visitId = useRef<string | null>(null);
+  function logStep(name: string) {
+    if (visitId.current === null) visitId.current = crypto.randomUUID();
+    fetch("/api/log", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ visit: visitId.current, step: name, year, dept, termId, exams: selected }),
+      keepalive: true,
+    }).catch(() => {});
+  }
+  // 단계가 바뀔 때마다 한 줄씩 남긴다. 기록이 실패해도 화면은 그대로 동작한다.
+  useEffect(() => {
+    logStep(step);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step]);
+
+  /** 입력한 내용을 모두 지우고 첫 화면으로 돌아간다. */
+  function restart() {
+    setYear(null);
+    setDept(null);
+    setQuery("");
+    setTermId(GRAD_TERMS[0].id);
+    setSelected([]);
+    setChoices({});
+    setOpenGroup(null);
+    setEmail("");
+    setNotify({ status: "idle" });
+    setStep("start");
+    window.scrollTo(0, 0);
+  }
   const altProgram = today ? altProgramFor(schedule, termId, today) : undefined;
 
   const [email, setEmail] = useState("");
@@ -143,7 +175,10 @@ export default function Wizard() {
       });
       const json = (await res.json()) as { error?: string; link?: string };
       if (!res.ok) setNotify({ status: "error", message: json.error ?? "등록하지 못했어요." });
-      else setNotify({ status: "done", link: json.link ?? null });
+      else {
+        setNotify({ status: "done", link: json.link ?? null });
+        logStep("subscribed");
+      }
     } catch {
       setNotify({ status: "error", message: "서버에 연결하지 못했어요." });
     }
@@ -201,8 +236,9 @@ export default function Wizard() {
                 인증을 놓치지 않게
               </h1>
               <p className="mt-4 leading-relaxed text-slate-600">
-                학번·학과·졸업 예정 학기만 넣으면 내 기준 점수와, 인증 기한에서 거꾸로 계산한
-                일정을 보여드려요.
+                학번·학과·졸업 예정 학기만 넣으면
+                <br />
+                내 기준 점수와 인증 일정을 알려드려요.
               </p>
             </div>
             <ul className="flex flex-col gap-3 text-sm text-slate-700">
@@ -216,7 +252,7 @@ export default function Wizard() {
         )}
 
         {step === "input" && (
-          <section className="flex flex-col gap-7">
+          <section className="flex flex-col gap-9">
             <Title title="정보를 알려주세요" sub="가입 없이 바로 확인할 수 있어요." />
 
             <Field label="학번">
@@ -312,8 +348,8 @@ export default function Wizard() {
               <div className="rounded-2xl border border-slate-200 p-5">
                 <p className="text-sm text-slate-500">TOEIC 기준</p>
                 <p className="mt-1 text-4xl font-bold text-slate-900">{row.toeic}점</p>
-                <p className="mt-5 text-sm font-semibold text-slate-800">다른 시험으로 인증하면</p>
-                <div className="mt-2 text-sm">
+                <p className="mt-6 text-sm font-semibold text-slate-800">다른 시험으로 인증하면</p>
+                <div className="mt-2 divide-y divide-slate-200 border-y border-slate-200 text-sm">
                   <Row label="TOEIC Speaking" value={row.toeicSpeaking} />
                   <Row label="OPIc" value={row.opic} />
                   <Row label="TOEFL iBT" value={row.toefl} />
@@ -348,10 +384,11 @@ export default function Wizard() {
                   value={`${formatDate(applyBy)} · ${dday(today, applyBy)}`}
                   strong
                 />
-                <Row label="인증 기한 (학사안내)" value={formatDate(certifyBy)} />
+                <Row label="인증 기한" value={formatDate(certifyBy)} />
                 <p className="mt-3 text-xs leading-relaxed text-slate-500">
-                  {term.label}은 {formatDate(certifyBy)}까지 인증돼야 해요. 처리에 며칠 걸려서 기한{" "}
-                  {PROCESSING_DAYS}일 전 신청을 권장해요.
+                  {term.label}은 {formatDate(certifyBy)}까지 인증이 끝나야 해요. (학사안내 기준)
+                  <br />
+                  처리에 며칠이 걸려서 기한 {PROCESSING_DAYS}일 전 신청을 권장해요.
                 </p>
               </div>
             ) : (
@@ -366,7 +403,7 @@ export default function Wizard() {
 
             <div className="rounded-2xl border border-slate-200 p-5">
               <p className="text-sm font-semibold text-slate-800">성적 인정 조건</p>
-              <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-600">
+              <ul className="mt-2 list-disc space-y-2 pl-5 text-sm leading-relaxed text-slate-600">
                 {SCORE_RULES.map((r) => (
                   <li key={r}>{r}</li>
                 ))}
@@ -388,8 +425,8 @@ export default function Wizard() {
               title="어떤 방법으로 인증할까요?"
               sub={
                 hasDeadline
-                  ? `인증 신청 권장일 ${formatDate(applyBy)} 전에 성적이 나오는 회차만 셌어요. 묶음을 눌러 펼치고, 여러 개 골라도 돼요.`
-                  : "지금 신청할 수 있는 회차를 보여드려요. 묶음을 눌러 펼치고, 여러 개 골라도 돼요."
+                  ? `인증 신청 권장일 ${formatDate(applyBy)} 전에 성적이 나오는 회차만 셌어요.\n묶음을 눌러 펼치고, 여러 개 골라도 돼요.`
+                  : "지금 신청할 수 있는 회차를 보여드려요.\n묶음을 눌러 펼치고, 여러 개 골라도 돼요."
               }
             />
 
@@ -693,6 +730,13 @@ export default function Wizard() {
               </>
             )}
             <NavButtons onBack={() => setStep("plan")} />
+            <button
+              type="button"
+              onClick={restart}
+              className="w-full rounded-xl border border-slate-300 px-4 py-3.5 text-base font-semibold text-slate-700"
+            >
+              처음으로 돌아가기
+            </button>
           </section>
         )}
       </main>
@@ -875,8 +919,12 @@ export function Timeline({
 export function Notice() {
   return (
     <div className="rounded-2xl border-2 border-amber-400 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900">
-      <strong className="font-bold">정확하지 않을 수 있어요.</strong> 글로벌캠퍼스 기준이에요. 기준과
-      마감은 반드시 학교·학과 공지에서 직접 확인하세요.
+      <strong className="block font-bold">기준 점수와 시험 일정은 실제와 다를 수 있어요.</strong>
+      <span className="mt-1 block">
+        글로벌캠퍼스 기준이에요.
+        <br />
+        최종 기준과 마감은 학교·학과 공지에서 반드시 확인하세요.
+      </span>
     </div>
   );
 }
@@ -885,7 +933,9 @@ function Title({ title, sub }: { title: string; sub?: string }) {
   return (
     <div>
       <h2 className="text-2xl font-bold text-slate-900">{title}</h2>
-      {sub && <p className="mt-1.5 text-sm leading-relaxed text-slate-600">{sub}</p>}
+      {sub && (
+        <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-slate-600">{sub}</p>
+      )}
     </div>
   );
 }
@@ -893,7 +943,7 @@ function Title({ title, sub }: { title: string; sub?: string }) {
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
-      <p className="mb-2.5 text-sm font-semibold text-slate-800">{label}</p>
+      <p className="mb-3 text-base font-bold text-slate-900">{label}</p>
       {children}
     </div>
   );
@@ -940,7 +990,7 @@ function Feature({ n, title, body }: { n: string; title: string; body: string })
 
 function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 py-1.5">
+    <div className="flex items-baseline justify-between gap-3 py-2.5">
       <span className="text-slate-500">{label}</span>
       <span className={strong ? "font-bold text-blue-800" : "font-semibold text-slate-900"}>
         {value}

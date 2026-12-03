@@ -104,3 +104,18 @@ alter table notification_log enable row level security;
 
 grant all on sources, extractions, exam_sessions, rolling_rules, programs, subscribers, notification_log
   to service_role;
+
+-- 익명 사용 기록. 어느 단계까지 갔는지와 고른 학번·학과·졸업 학기·시험만 남긴다.
+-- 이메일, 이름, 접속 주소는 남기지 않는다. visit_id 는 화면을 열 때마다 새로 만드는 임의 값이다.
+create table if not exists usage_events (
+  id bigint generated always as identity primary key,
+  created_at timestamptz not null default now(),
+  visit_id uuid not null,
+  step text not null,
+  admission_year integer,
+  dept text,
+  term_id text,
+  exams text[] not null default '{}'
+);
+create index if not exists usage_events_visit on usage_events (visit_id, created_at);
+alter table usage_events enable row level security;
