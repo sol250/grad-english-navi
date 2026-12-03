@@ -11,7 +11,7 @@ export async function loadSchedule(): Promise<ScheduleData> {
     client.from("rolling_rules").select("exam, register_lead_days, result_days"),
     client
       .from("programs")
-      .select("title, apply_from, apply_to, class_from, class_to")
+      .select("title, apply_from, apply_to, class_from, class_to, extractions(source_url)")
       .order("apply_to", { ascending: true }),
   ]);
   const failed = sessions.error ?? rules.error ?? programs.error;
@@ -19,7 +19,19 @@ export async function loadSchedule(): Promise<ScheduleData> {
   return {
     sessions: sessions.data ?? [],
     rules: rules.data ?? [],
-    programs: programs.data ?? [],
+    programs: (programs.data ?? []).map((p) => {
+      // 연결된 추출 기록에서 공지 주소를 꺼낸다 (하나 또는 배열로 온다).
+      const from = (p as { extractions?: unknown }).extractions;
+      const one = (Array.isArray(from) ? from[0] : from) as { source_url?: string | null } | null | undefined;
+      return {
+        title: p.title,
+        apply_from: p.apply_from,
+        apply_to: p.apply_to,
+        class_from: p.class_from,
+        class_to: p.class_to,
+        source_url: one?.source_url ?? null,
+      };
+    }),
   };
 }
 

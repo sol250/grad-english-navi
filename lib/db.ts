@@ -34,6 +34,8 @@ export type ProgramRow = {
   apply_to: string;
   class_from: string;
   class_to: string;
+  /** AI가 읽은 공지 주소 (붙여넣은 본문에서 읽었으면 없음) */
+  source_url: string | null;
 };
 
 export type ScheduleData = {

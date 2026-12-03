@@ -84,10 +84,23 @@ export async function approveExtraction(id: string): Promise<ApproveSummary> {
     // 반영하기 전에, 이미 있던 회차와 날짜가 달라지는 것을 찾아 둔다.
     const { data: before, error: eb } = await client
       .from("exam_sessions")
-      .select("exam, round, registration_deadline, test_dates, score_release_date")
+      .select("exam, round, campus, registration_deadline, test_dates, score_release_date")
       .in("exam", [...new Set(okSessions.map((s) => s.exam))]);
     if (eb) throw new Error(`기존 일정을 확인하지 못했어요: ${eb.message}`);
     const old = new Map((before ?? []).map((r) => [`${r.exam}|${r.round}`, r]));
+    // 회차 번호가 없는 시험은 AI가 회차 이름을 읽을 때마다 조금씩 다르게 붙일 수 있다
+    // (예: "2026.12.06 회차" 와 "2026.12.06 (일)"). 이름이 달라도 시험·캠퍼스·시험일이 같으면
+    // 같은 회차로 보고 기존 이름을 그대로 쓴다. 그러지 않으면 같은 회차가 두 번 들어간다.
+    const dateKey = (exam: string, campus: string | null, dates: string[]) =>
+      `${exam}|${campus ?? ""}|${[...dates].sort().join()}`;
+    const sameDates = new Map(
+      (before ?? []).map((r) => [dateKey(r.exam, r.campus, r.test_dates as string[]), r.round as string]),
+    );
+    for (const s of okSessions) {
+      if (old.has(`${s.exam}|${s.round}`)) continue;
+      const known = sameDates.get(dateKey(s.exam, s.campus, s.test_dates));
+      if (known) s.round = known;
+    }
     for (const s of okSessions) {
       const prev = old.get(`${s.exam}|${s.round}`);
       if (!prev) continue;

@@ -255,7 +255,42 @@ export const ALT_PROGRAM_COMMON = {
   pageUrl: "https://www.gachon.ac.kr/languagecenter/2461/subview.do",
 };
 
-/** 졸업 학기별로 공지된 대체프로그램. 없으면 아직 공지 전이다. */
+/**
+ * 이 졸업 학기에 맞는, 지금 접수할 수 있는 대체프로그램.
+ * 승인된 DB 일정이 있으면 그것을 쓰고, 하나도 없으면 코드에 적어 둔 기본 일정을 쓴다.
+ * 졸업하는 달 전에 수업이 끝나는 과정이면 그 학기에 맞는 것으로 본다.
+ */
+export function altProgramFor(
+  schedule: ScheduleData | null,
+  termId: string,
+  today: string,
+): AltProgram | undefined {
+  const rows = schedule?.programs ?? [];
+  if (rows.length === 0) return ALT_PROGRAMS[termId];
+  const term = GRAD_TERMS.find((t) => t.id === termId);
+  // "2027-02" 같은 학기는 그 달 15일 전에 수업이 끝나야 한다. 졸업이 먼 경우는 제한이 없다.
+  const finishBy = /^\d{4}-\d{2}$/.test(termId) ? `${termId}-15` : null;
+  const open = rows
+    .filter((p) => p.apply_to >= today && (finishBy === null || p.class_to < finishBy))
+    .sort((a, b) => a.apply_to.localeCompare(b.apply_to));
+  const p = open[0];
+  if (!p) return undefined;
+  return {
+    title: p.title,
+    applyFrom: p.apply_from,
+    applyTo: p.apply_to,
+    classFrom: p.class_from,
+    classTo: p.class_to,
+    note:
+      finishBy && term
+        ? `수업이 ${Number(p.class_to.slice(5, 7))}월 ${Number(p.class_to.slice(8, 10))}일에 끝나서 ${term.label} 전에 이수할 수 있어요. 이수 후 승인까지 걸리는 기간은 공지에서 확인하세요.`
+        : "지금 접수할 수 있는 과정이에요.",
+    sourceLabel: DB_SOURCE,
+    sourceUrl: p.source_url ?? ALT_PROGRAM_COMMON.pageUrl,
+  };
+}
+
+/** 졸업 학기별로 공지된 대체프로그램 (DB에 승인된 일정이 없을 때 쓰는 기본값) */
 export const ALT_PROGRAMS: Record<string, AltProgram | undefined> = {
   "2027-02": {
     title: "2026학년도 동계 대체프로그램",

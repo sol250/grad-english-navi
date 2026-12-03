@@ -5,7 +5,7 @@ import type { ScheduleData } from "@/lib/db";
 import { suggestEmail } from "@/lib/emailTypo";
 import {
   ADMISSION_YEARS,
-  ALT_PROGRAMS,
+  altProgramFor,
   ALT_PROGRAM_COMMON,
   CRITERIA_SOURCE,
   buildExams,
@@ -119,7 +119,7 @@ export default function Wizard() {
     .map((p) => applyChoice(p, choices[p.exam.id]));
 
   const canSubmitInput = year !== null && (dept !== null || !hasTable);
-  const altProgram = ALT_PROGRAMS[termId];
+  const altProgram = today ? altProgramFor(schedule, termId, today) : undefined;
 
   const [email, setEmail] = useState("");
   const [notify, setNotify] = useState<NotifyState>({ status: "idle" });
