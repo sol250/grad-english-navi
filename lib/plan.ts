@@ -163,20 +163,22 @@ export function planExam(exam: Exam, termId: string, today: string): ExamPlan {
     };
   }
 
-  // 수시 응시형: 가장 빠른 시험일과 가장 늦은 시험일을 규칙으로 계산
+  // 수시 응시형: 가장 빠른 시험일과 가장 늦은 시험일을 규칙으로 계산.
+  // 며칠 전까지 접수해야 하는지 모르면 시험일과 같은 날로 둔다 (일정표에서는 접수 줄을 뺀다).
+  const lead = rule.registerLeadDays ?? 0;
   const toSession = (testDate: string, round: string): Session => ({
     round,
-    registrationDeadline: addDays(testDate, -rule.registerLeadDays),
+    registrationDeadline: addDays(testDate, -lead),
     testDate,
     scoreReleaseDate: addDays(testDate, rule.resultDays),
   });
-  const earliestTest = addDays(today, rule.registerLeadDays);
-  const recommended = toSession(earliestTest, "가장 빠른 응시");
+  const earliestTest = addDays(today, lead);
+  const earliest = toSession(earliestTest, "가장 빠른 응시");
   if (!applyBy) {
     return {
       exam,
-      feasible: [recommended],
-      recommended,
+      feasible: [earliest],
+      recommended: earliest,
       last: null,
       rolling: true,
       notAnnounced: false,
@@ -195,11 +197,13 @@ export function planExam(exam: Exam, termId: string, today: string): ExamPlan {
       noSchedule: false,
     };
   }
-  const last = toSession(latestTest, "가장 늦은 응시");
+  // 기한이 있으면 "늦어도 이날까지"를 기준으로 안내한다. 수시 응시는 날짜를 학생이 고르므로,
+  // 넘기면 안 되는 마지막 날이 가장 쓸모 있는 정보다.
+  const last = toSession(latestTest, "늦어도 이날까지 응시");
   return {
     exam,
-    feasible: earliestTest === latestTest ? [recommended] : [recommended, last],
-    recommended,
+    feasible: [last],
+    recommended: last,
     last,
     rolling: true,
     notAnnounced: false,
@@ -239,7 +243,7 @@ export function planNote(plan: ExamPlan, hasDeadline: boolean): string {
   }
   if (plan.rolling) {
     return plan.last
-      ? `수시 응시 · ${formatDate(plan.last.testDate)}까지 보면 권장일 전에 성적이 나와요`
+      ? `수시 응시 · 원하는 날짜를 골라 보되, 늦어도 ${formatDate(plan.last.testDate)}까지 봐야 권장일 전에 성적이 나와요`
       : "수시 응시";
   }
   const retakes = plan.feasible.length - 1 - at;
@@ -268,27 +272,39 @@ export function timelineItems(
   if (!s) return [];
   const { certifyBy, applyBy } = deadlines(termId);
   const mock = plan.exam.group === "mock";
-  const items: TimelineItem[] = [
-    {
-      label: mock ? "신청 마감" : "접수 마감",
+  // 수시 응시형이고 기한이 있으면 "늦어도 이날까지" 일정이다.
+  const latest = plan.rolling && plan.last !== null;
+  const items: TimelineItem[] = [];
+  // 수시 응시형인데 며칠 전까지 접수해야 하는지 모르면 접수 줄을 넣지 않는다.
+  if (!plan.rolling || plan.exam.rolling?.registerLeadDays != null) {
+    items.push({
+      label: latest ? "늦어도 접수" : mock ? "신청 마감" : "접수 마감",
       date: s.registrationDeadline,
-      hint: mock ? "교내 모의시험 사이트에서 신청" : "시험 접수 사이트에서 신청",
-    },
+      hint: latest
+        ? "정기 접수 기준 · 자리가 일찍 찰 수 있으니 미리 접수"
+        : mock
+          ? "교내 모의시험 사이트에서 신청"
+          : "시험 접수 사이트에서 신청",
+    });
+  }
+  items.push(
     {
-      label: "시험일",
+      label: latest ? "늦어도 응시" : "시험일",
       date: s.testDate,
       hint: s.altTestDate
         ? `${s.round} · ${formatDate(s.testDate)} 또는 ${formatDate(s.altTestDate)} 중 선택`
-        : plan.rolling
-          ? "가장 빠른 응시 기준"
-          : s.round,
+        : latest
+          ? "이날까지 보면 권장일 전에 성적이 나와요 · 일찍 볼수록 재응시 여유"
+          : plan.rolling
+            ? "가장 빠른 응시 기준"
+            : s.round,
     },
     {
       label: mock ? "성적 공개" : "성적 발표",
       date: s.scoreReleaseDate,
       hint: criterion ? `내 기준 ${criterion}인지 확인` : "기준 충족 여부 확인",
     },
-  ];
+  );
   if (certifyBy && applyBy) {
     if (!mock) {
       items.push({

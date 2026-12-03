@@ -40,16 +40,23 @@ export function dueReminders(sub: Subscriber, schedule: ScheduleData, today: str
     if (!mock && !done.applied) needsApply = true;
     if (done.registered) continue;
     // 학생이 직접 고른 회차가 있으면 그 회차의 마감을 알린다.
-    const s = applyChoice(planExam(exam, sub.term_id, today), done.round).recommended;
+    const plan = applyChoice(planExam(exam, sub.term_id, today), done.round);
+    // 수시 응시형은 "늦어도 이날까지"가 있을 때만 알린다. 기한이 없으면 가장 빠른 응시일이
+    // 날마다 바뀌어서, 그대로 두면 매일 알림이 나간다.
+    if (plan.rolling && !plan.last) continue;
+    const s = plan.recommended;
     if (!s) continue;
     const left = diffDays(today, s.registrationDeadline);
     if (!REMIND_DAYS.includes(left)) continue;
     const word = mock ? "신청" : "접수";
+    const dTag = left === 0 ? "D-DAY" : `D-${left}`;
     out.push({
       kind: "register",
       targetKey: `${exam.id}:${s.registrationDeadline}:${left}`,
-      title: `${exam.name} ${word} 마감 ${left === 0 ? "D-DAY" : `D-${left}`}`,
-      line: `${exam.name} ${word} 마감이 ${dLabel(left)}: ${formatDate(s.registrationDeadline)} (${s.round}, 시험일 ${formatDate(s.testDate)})`,
+      title: plan.rolling ? `${exam.name} 늦어도 접수해야 하는 날 ${dTag}` : `${exam.name} ${word} 마감 ${dTag}`,
+      line: plan.rolling
+        ? `${exam.name}은 수시 응시예요. 늦어도 접수해야 하는 날이 ${dLabel(left)}: ${formatDate(s.registrationDeadline)} (늦어도 ${formatDate(s.testDate)}까지 응시)`
+        : `${exam.name} ${word} 마감이 ${dLabel(left)}: ${formatDate(s.registrationDeadline)} (${s.round}, 시험일 ${formatDate(s.testDate)})`,
     });
   }
 

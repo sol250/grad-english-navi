@@ -197,7 +197,7 @@ export default function Wizard() {
         {step === "start" && (
           <section className="flex flex-col gap-6 pt-6">
             <div>
-              <p className="text-sm font-semibold text-blue-700">가천대학교 영어 졸업인증</p>
+              <p className="text-sm font-semibold text-blue-700">가천대학교 글로벌캠퍼스 영어 졸업인증</p>
               <h1 className="mt-2 text-3xl font-bold leading-snug text-slate-900">
                 졸업사정 전에,
                 <br />
@@ -472,14 +472,30 @@ export default function Wizard() {
                             </div>
                             {p.recommended && (
                               <p className="mt-2 text-sm text-slate-600">
-                                가장 빠른 시험일 {formatDate(p.recommended.testDate)} ·{" "}
-                                {g.id === "mock" ? "신청" : "접수"} 마감{" "}
-                                {formatDate(p.recommended.registrationDeadline)}
+                                {p.rolling ? (
+                                  p.last ? (
+                                    <>늦어도 {formatDate(p.last.testDate)}까지 응시</>
+                                  ) : (
+                                    <>원하는 날짜를 골라 응시</>
+                                  )
+                                ) : (
+                                  <>
+                                    가장 빠른 시험일 {formatDate(p.recommended.testDate)} ·{" "}
+                                    {g.id === "mock" ? "신청" : "접수"} 마감{" "}
+                                    {formatDate(p.recommended.registrationDeadline)}
+                                  </>
+                                )}
                               </p>
                             )}
                             {row && (
                               <p className="mt-1 text-sm font-semibold text-blue-800">
                                 내 기준: {criterionFor(row, p.exam)}
+                              </p>
+                            )}
+                            {p.exam.id === "toefl" && (
+                              <p className="mt-1 text-xs text-amber-800">
+                                TOEFL은 2026년 1월부터 점수 체계가 바뀌었어요. 새 점수로 인증받는 기준은
+                                국제어학원에 확인하세요.
                               </p>
                             )}
                             <p className="mt-1 text-xs text-slate-500">
@@ -862,8 +878,8 @@ export function Timeline({
 export function Notice() {
   return (
     <div className="rounded-2xl border-2 border-amber-400 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900">
-      <strong className="font-bold">정확하지 않을 수 있어요.</strong> 기준과 마감은 반드시 학교·학과
-      공지에서 직접 확인하세요.
+      <strong className="font-bold">정확하지 않을 수 있어요.</strong> 글로벌캠퍼스 기준이에요. 기준과
+      마감은 반드시 학교·학과 공지에서 직접 확인하세요.
     </div>
   );
 }

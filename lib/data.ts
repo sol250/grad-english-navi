@@ -98,7 +98,7 @@ export type Exam = ExamBase & {
   /** 정해진 회차 (접수 마감 빠른 순). 수시 응시형이거나 일정이 없으면 빈 배열 */
   sessions: Session[];
   /** 수시 응시형이면 "시험일 + N일 = 성적 발표" 규칙. 아니면 null */
-  rolling: { registerLeadDays: number; resultDays: number } | null;
+  rolling: { registerLeadDays: number | null; resultDays: number } | null;
 };
 
 export type Session = {
@@ -226,7 +226,7 @@ export function buildExams(schedule: ScheduleData | null, campus: Campus): Exam[
       scheduleSource: DB_SOURCE,
       sessions,
       rolling: rule
-        ? { registerLeadDays: rule.register_lead_days ?? 0, resultDays: rule.result_days }
+        ? { registerLeadDays: rule.register_lead_days, resultDays: rule.result_days }
         : null,
     };
   });
