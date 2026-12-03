@@ -20,12 +20,12 @@ function fail(status: number, message: string) {
 
 /** 알림 등록. 개인 링크를 메일로 보낸다. */
 export async function POST(request: Request) {
-  if (!dbConfigured()) return fail(503, "지금은 알림을 등록할 수 없어요.");
+  if (!dbConfigured()) return fail(503, "지금은 알림을 등록할 수 없습니다.");
   let body: Body;
   try {
     body = (await request.json()) as Body;
   } catch {
-    return fail(400, "요청 형식이 올바르지 않아요.");
+    return fail(400, "요청 형식이 올바르지 않습니다.");
   }
 
   const email = (body.email ?? "").trim().toLowerCase();
@@ -33,14 +33,14 @@ export async function POST(request: Request) {
     return fail(400, "이메일 주소를 다시 확인해 주세요.");
   }
   if (typeof body.year !== "number" || !ADMISSION_YEARS.includes(body.year)) {
-    return fail(400, "학번을 다시 골라 주세요.");
+    return fail(400, "학번을 다시 선택해 주세요.");
   }
   if (!GRAD_TERMS.some((t) => t.id === body.termId)) {
-    return fail(400, "졸업 예정 학기를 다시 골라 주세요.");
+    return fail(400, "졸업 예정 학기를 다시 선택해 주세요.");
   }
   const known = new Set<string>(buildExams(null, "global").map((e) => e.id));
   const exams = [...new Set(body.exams ?? [])].filter((id) => known.has(id));
-  if (exams.length === 0) return fail(400, "알림을 받을 시험을 하나 이상 골라 주세요.");
+  if (exams.length === 0) return fail(400, "알림을 받을 시험을 하나 이상 선택해 주세요.");
   const dept = typeof body.dept === "string" ? body.dept.slice(0, 100) : null;
 
   try {
@@ -60,20 +60,20 @@ export async function POST(request: Request) {
 
     const sent = await sendMail({
       to: email,
-      subject: "[졸업영어 내비] 내 일정 링크가 도착했어요",
+      subject: "[졸업영어 내비] 내 일정 링크가 도착했습니다",
       lines: [
-        "졸업 영어인증 알림을 등록했어요.",
+        "졸업 영어인증 알림을 등록했습니다.",
         "",
-        "아래 링크에서 내 일정을 다시 열고, 접수·응시·성적 확인·인증 신청을 체크할 수 있어요.",
-        "접수 마감과 인증 신청 권장일의 14일 전, 3일 전, 당일에 알려드려요.",
+        "아래 링크에서 내 일정을 다시 열고, 접수·응시·성적 확인·인증 신청을 체크할 수 있습니다.",
+        "접수 마감과 인증 신청 권장일의 14일 전, 3일 전, 당일에 알려드립니다.",
         "",
-        "이 링크는 나만 쓰는 주소예요. 다른 사람에게 보내지 마세요.",
+        "이 링크는 본인 전용 주소입니다. 다른 사람에게 전달하지 마세요.",
       ],
       button: { label: "내 일정 열기", url: link },
     });
-    if (!sent.ok) return fail(502, `등록은 됐지만 메일을 보내지 못했어요. (${sent.error})`);
+    if (!sent.ok) return fail(502, `등록은 됐지만 메일을 보내지 못했습니다. (${sent.error})`);
     return Response.json({ mailed: true });
   } catch (error) {
-    return fail(500, error instanceof Error ? error.message : "알림을 등록하지 못했어요.");
+    return fail(500, error instanceof Error ? error.message : "알림을 등록하지 못했습니다.");
   }
 }

@@ -46,13 +46,13 @@ export default function MyPlan() {
         const meJson = (await meRes.json()) as MyInfo & { error?: string };
         if (!alive) return;
         if (!meRes.ok) {
-          setError(meJson.error ?? "내 일정을 열지 못했어요.");
+          setError(meJson.error ?? "내 일정을 열지 못했습니다.");
           return;
         }
         const schedule = scheduleRes.ok ? ((await scheduleRes.json()) as ScheduleData) : null;
         if (alive) setData({ me: meJson, schedule, today: localToday() });
       } catch {
-        if (alive) setError("서버에 연결하지 못했어요. 잠시 뒤에 다시 열어 주세요.");
+        if (alive) setError("서버에 연결하지 못했습니다. 잠시 뒤에 다시 열어 주세요.");
       }
     })();
     return () => {
@@ -78,10 +78,10 @@ export default function MyPlan() {
         body: JSON.stringify({ token, ...body }),
       });
       const json = (await res.json()) as MyInfo & { error?: string };
-      if (!res.ok) setError(json.error ?? "저장하지 못했어요.");
+      if (!res.ok) setError(json.error ?? "저장하지 못했습니다.");
       else setData({ ...data, me: json });
     } catch {
-      setError("서버에 연결하지 못했어요.");
+      setError("서버에 연결하지 못했습니다.");
     } finally {
       setSaving(false);
     }
@@ -119,7 +119,7 @@ export default function MyPlan() {
         {error && (
           <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>
         )}
-        {!data && !error && <p className="text-sm text-slate-500">내 일정을 불러오는 중이에요…</p>}
+        {!data && !error && <p className="text-sm text-slate-500">내 일정을 불러오는 중입니다…</p>}
         {data && (
           <Body data={data} plans={plans} saving={saving} onToggle={toggle} onPick={pick} onSave={save} />
         )}
@@ -165,7 +165,7 @@ function Body({
             </p>
           </>
         ) : (
-          <p className="mt-2 text-xl font-bold">졸업 학기가 정해지면 기한을 계산해 드려요</p>
+          <p className="mt-2 text-xl font-bold">졸업 학기가 정해지면 기한을 계산해 드립니다</p>
         )}
       </div>
 
@@ -191,7 +191,7 @@ function Body({
                   </span>
                 </div>
                 <p className="mt-2 text-sm text-slate-600">
-                  지금 안내할 수 있는 회차가 없어요. 새 일정이 올라오면 이 화면에 나타나요.
+                  지금 안내할 수 있는 회차가 없습니다. 새 일정이 올라오면 이 화면에 나타납니다.
                 </p>
                 <a
                   href={p.exam.siteUrl}
@@ -229,7 +229,7 @@ function Body({
       })}
 
       <p className="text-xs leading-relaxed text-slate-500">
-        끝낸 단계를 누르면 저장돼요. 체크한 단계는 더 알리지 않아요.
+        끝낸 단계를 누르면 저장됩니다. 체크한 단계는 더 이상 알리지 않습니다.
         {saving ? " 저장하는 중…" : ""}
       </p>
 
@@ -241,8 +241,8 @@ function Body({
         </p>
         <p className="mt-1">
           {me.unsubscribed
-            ? "지금은 알림이 꺼져 있어요."
-            : "접수 마감과 인증 신청 권장일의 14일 전, 3일 전, 당일에 메일을 보내요."}
+            ? "지금은 알림이 꺼져 있습니다."
+            : "접수 마감과 인증 신청 권장일의 14일 전, 3일 전, 당일에 메일을 보냅니다."}
         </p>
         <button
           type="button"

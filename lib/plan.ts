@@ -63,12 +63,12 @@ export function judgeCriteria(year: number, dept: string | null): CriteriaResult
   if (!rows) {
     return {
       status: "unknown",
-      reason: `${year}학번 기준표는 아직 확보하지 못했어요.`,
+      reason: `${year}학번 기준표는 아직 확보하지 못했습니다.`,
     };
   }
   const row = rows.find((r) => r.dept === dept);
   if (!row) {
-    return { status: "unknown", reason: "기준표에서 학과를 찾지 못했어요." };
+    return { status: "unknown", reason: "기준표에서 학과를 찾지 못했습니다." };
   }
   return { status: "ok", row };
 }
@@ -238,21 +238,21 @@ export function planNote(plan: ExamPlan, hasDeadline: boolean): string {
   // 고른 회차가 가능한 회차 중 몇 번째인지 (고르지 않았으면 0)
   const at = plan.recommended ? Math.max(0, plan.feasible.indexOf(plan.recommended)) : 0;
   if (!hasDeadline) {
-    if (plan.rolling) return "수시 응시 · 원하는 날짜를 골라 볼 수 있어요";
-    return at === 0 ? "지금 신청할 수 있는 가장 가까운 회차예요" : "직접 고른 회차예요";
+    if (plan.rolling) return "수시 응시 · 원하는 날짜에 응시할 수 있습니다";
+    return at === 0 ? "지금 신청할 수 있는 가장 가까운 회차입니다" : "직접 고른 회차입니다";
   }
   if (plan.rolling) {
     return plan.last
-      ? `수시 응시 · 원하는 날짜를 골라 보되, 늦어도 ${formatDate(plan.last.testDate)}까지 봐야 권장일 전에 성적이 나와요`
+      ? `수시 응시 · 늦어도 ${formatDate(plan.last.testDate)}까지 응시해야 권장일 전에 성적이 나옵니다`
       : "수시 응시";
   }
   const retakes = plan.feasible.length - 1 - at;
   if (retakes > 0) {
-    return `이 회차에 보면 재응시 기회가 ${retakes}번 남아요 · 마지막 기회 ${
+    return `이 회차에 응시하면 재응시 기회가 ${retakes}회 남습니다 · 마지막 기회 ${
       plan.last ? formatDate(plan.last.testDate) : ""
     }`;
   }
-  return "재응시 기회가 없는 마지막 회차예요";
+  return "재응시 기회가 없는 마지막 회차입니다";
 }
 
 export type TimelineItem = {
@@ -294,7 +294,7 @@ export function timelineItems(
       hint: s.altTestDate
         ? `${s.round} · ${formatDate(s.testDate)} 또는 ${formatDate(s.altTestDate)} 중 선택`
         : latest
-          ? "이날까지 보면 권장일 전에 성적이 나와요 · 일찍 볼수록 재응시 여유"
+          ? "이날까지 응시하면 권장일 전에 성적이 나옵니다 · 일찍 볼수록 재응시 여유"
           : plan.rolling
             ? "가장 빠른 응시 기준"
             : s.round,
@@ -326,7 +326,7 @@ export function timelineItems(
     items.push({
       label: "성적 유효기간",
       date: addYears(s.testDate, SCORE_VALID_YEARS),
-      hint: `시험일로부터 ${SCORE_VALID_YEARS}년 · 이 전에 인증 신청을 마쳐야 해요`,
+      hint: `시험일로부터 ${SCORE_VALID_YEARS}년 · 이 전에 인증 신청을 마쳐야 합니다`,
       accent: true,
     });
   }

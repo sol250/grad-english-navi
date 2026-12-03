@@ -20,7 +20,7 @@ export async function sendMail(input: {
   button?: { label: string; url: string };
 }): Promise<MailResult> {
   const key = process.env.RESEND_API_KEY;
-  if (!key) return { ok: false, error: "메일 설정이 아직 안 되어 있어요." };
+  if (!key) return { ok: false, error: "메일 설정이 아직 완료되지 않았습니다." };
 
   const text =
     input.lines.join("\n") + (input.button ? `\n\n${input.button.label}: ${input.button.url}` : "");
@@ -30,7 +30,7 @@ export async function sendMail(input: {
     (input.button
       ? `<p style="margin-top:20px"><a href="${escapeHtml(input.button.url)}" style="display:inline-block;background:#1d4ed8;color:#ffffff;padding:12px 18px;border-radius:10px;text-decoration:none;font-weight:bold">${escapeHtml(input.button.label)}</a></p>`
       : "") +
-    `<p style="margin-top:24px;font-size:12px;color:#64748b">정확하지 않을 수 있어요. 기준과 마감은 반드시 학교·시험 공식 공지에서 직접 확인하세요.</p>` +
+    `<p style="margin-top:24px;font-size:12px;color:#64748b">기준 점수와 시험 일정은 실제와 다를 수 있습니다. 기준과 마감은 반드시 학교·시험 공식 공지에서 직접 확인하세요.</p>` +
     `</div>`;
 
   try {
@@ -42,9 +42,9 @@ export async function sendMail(input: {
     });
     if (res.ok) return { ok: true };
     const body = (await res.json().catch(() => null)) as { message?: string } | null;
-    return { ok: false, error: body?.message ?? `메일 서버가 ${res.status} 오류를 돌려줬어요.` };
+    return { ok: false, error: body?.message ?? `메일 서버에서 ${res.status} 오류가 발생했습니다.` };
   } catch {
-    return { ok: false, error: "메일 서버에 연결하지 못했어요." };
+    return { ok: false, error: "메일 서버에 연결하지 못했습니다." };
   }
 }
 

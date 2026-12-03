@@ -174,13 +174,13 @@ export default function Wizard() {
         }),
       });
       const json = (await res.json()) as { error?: string; link?: string };
-      if (!res.ok) setNotify({ status: "error", message: json.error ?? "등록하지 못했어요." });
+      if (!res.ok) setNotify({ status: "error", message: json.error ?? "등록하지 못했습니다." });
       else {
         setNotify({ status: "done", link: json.link ?? null });
         logStep("subscribed");
       }
     } catch {
-      setNotify({ status: "error", message: "서버에 연결하지 못했어요." });
+      setNotify({ status: "error", message: "서버에 연결하지 못했습니다." });
     }
   }
 
@@ -204,7 +204,7 @@ export default function Wizard() {
         })),
       })),
       footer: [
-        `${formatDateLong(today)}에 만든 일정이에요. 정확하지 않을 수 있어요.`,
+        `${formatDateLong(today)}에 만든 일정입니다. 기준 점수와 시험 일정은 실제와 다를 수 있습니다.`,
         "기준과 마감은 반드시 학교·학과 공지에서 직접 확인하세요.",
       ],
       fileName: `졸업영어내비_내일정_${today}.png`,
@@ -238,7 +238,7 @@ export default function Wizard() {
               <p className="mt-4 leading-relaxed text-slate-600">
                 학번·학과·졸업 예정 학기만 넣으면
                 <br />
-                내 기준 점수와 인증 일정을 알려드려요.
+                내 기준 점수와 인증 일정을 알려드립니다.
               </p>
             </div>
             <ul className="flex flex-col gap-3 text-sm text-slate-700">
@@ -253,7 +253,7 @@ export default function Wizard() {
 
         {step === "input" && (
           <section className="flex flex-col gap-9">
-            <Title title="정보를 알려주세요" sub="가입 없이 바로 확인할 수 있어요." />
+            <Title title="정보를 입력해 주세요" sub="가입 없이 바로 확인할 수 있습니다." />
 
             <Field label="학번">
               <div className="flex flex-wrap gap-2">
@@ -276,12 +276,12 @@ export default function Wizard() {
             <Field label="학과(전공)">
               {year === null && (
                 <p className="text-sm text-slate-500">
-                  학번을 먼저 골라주세요. 학번마다 학과 이름과 기준이 달라요.
+                  학번을 먼저 선택해 주세요. 학번마다 학과 이름과 기준이 다릅니다.
                 </p>
               )}
               {year !== null && !hasTable && (
                 <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                  {year}학번 기준표는 아직 확보하지 못했어요. 일정만 먼저 확인할 수 있어요.
+                  {year}학번 기준표는 아직 확보하지 못했습니다. 일정만 먼저 확인할 수 있습니다.
                 </p>
               )}
               {hasTable && (
@@ -300,7 +300,7 @@ export default function Wizard() {
                     ))}
                     {filteredDepts.length === 0 && (
                       <p className="text-sm text-slate-500">
-                        {year}학번 기준표에 없는 이름이에요. 다른 이름으로 검색해 보세요.
+                        {year}학번 기준표에 없는 이름입니다. 다른 이름으로 검색해 보세요.
                       </p>
                     )}
                   </div>
@@ -371,7 +371,7 @@ export default function Wizard() {
               <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5">
                 <p className="font-semibold text-amber-900">확인 필요</p>
                 <p className="mt-1 text-sm leading-relaxed text-amber-900">
-                  {criteria.status === "unknown" ? criteria.reason : ""} 추측해서 알려드리지 않아요.
+                  {criteria.status === "unknown" ? criteria.reason : ""} 추측한 값은 안내하지 않습니다.
                   학교 홈페이지의 학번별 기준표나 학과 사무실에서 본인 기준을 확인해 주세요.
                 </p>
               </div>
@@ -386,17 +386,17 @@ export default function Wizard() {
                 />
                 <Row label="인증 기한" value={formatDate(certifyBy)} />
                 <p className="mt-3 text-xs leading-relaxed text-slate-500">
-                  {term.label}은 {formatDate(certifyBy)}까지 인증이 끝나야 해요. (학사안내 기준)
+                  {term.label}은 {formatDate(certifyBy)}까지 인증이 끝나야 합니다. (학사안내 기준)
                   <br />
-                  처리에 며칠이 걸려서 기한 {PROCESSING_DAYS}일 전 신청을 권장해요.
+                  처리에 며칠이 걸려서 기한 {PROCESSING_DAYS}일 전 신청을 권장합니다.
                 </p>
               </div>
             ) : (
               <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5 text-sm leading-relaxed text-blue-900">
-                <p className="font-semibold">졸업까지 시간이 있어요</p>
+                <p className="font-semibold">졸업까지 시간이 있습니다</p>
                 <p className="mt-1">
-                  미리 따둘 수 있지만 성적은 시험일로부터 2년간만 인정돼요. 너무 일찍 보면 졸업
-                  전에 만료될 수 있으니, 성적이 나오면 바로 인증 신청까지 해두는 게 안전해요.
+                  미리 취득할 수 있지만 성적은 시험일로부터 2년간만 인정됩니다. 너무 일찍 응시하면 졸업
+                  전에 만료될 수 있으니, 성적이 나오면 바로 인증 신청까지 해 두는 것이 안전합니다.
                 </p>
               </div>
             )}
@@ -422,11 +422,11 @@ export default function Wizard() {
         {step === "exams" && today && (
           <section className="flex flex-col gap-4">
             <Title
-              title="어떤 방법으로 인증할까요?"
+              title="인증 방법을 선택해 주세요"
               sub={
                 hasDeadline
-                  ? `인증 신청 권장일 ${formatDate(applyBy)} 전에 성적이 나오는 회차만 셌어요.\n묶음을 눌러 펼치고, 여러 개 골라도 돼요.`
-                  : "지금 신청할 수 있는 회차를 보여드려요.\n묶음을 눌러 펼치고, 여러 개 골라도 돼요."
+                  ? `인증 신청 권장일 ${formatDate(applyBy)} 전에 성적이 나오는 회차만 셌습니다.\n묶음을 눌러 펼칠 수 있으며, 여러 개를 선택할 수 있습니다.`
+                  : "지금 신청할 수 있는 회차를 안내합니다.\n묶음을 눌러 펼칠 수 있으며, 여러 개를 선택할 수 있습니다."
               }
             />
 
@@ -528,7 +528,7 @@ export default function Wizard() {
                             )}
                             {p.exam.id === "toefl" && (
                               <p className="mt-1 text-xs text-amber-800">
-                                TOEFL은 2026년 1월부터 점수 체계가 바뀌었어요. 새 점수로 인증받는 기준은
+                                TOEFL은 2026년 1월부터 점수 체계가 바뀌었습니다. 새 점수로 인증받는 기준은
                                 국제어학원에 확인하세요.
                               </p>
                             )}
@@ -563,7 +563,7 @@ export default function Wizard() {
               {openGroup === "alt" && (
                 <div className="border-t border-slate-200 p-4 text-sm">
                   <p className="leading-relaxed text-slate-600">
-                    기준 점수를 넘기 어려울 때, 수업을 이수하면 졸업인증 자격을 주는 프로그램이에요.
+                    기준 점수를 넘기 어려울 때, 수업을 이수하면 졸업인증 자격을 주는 프로그램입니다.
                   </p>
                   {altProgram ? (
                     <div className="mt-3 rounded-xl bg-slate-50 p-4">
@@ -590,9 +590,9 @@ export default function Wizard() {
                   ) : (
                     <p className="mt-3 rounded-xl bg-amber-50 px-4 py-3 text-amber-900">
                       {hasDeadline
-                        ? `${term.label}에 맞는 일정은 아직 공지되지 않았어요.`
+                        ? `${term.label}에 맞는 일정은 아직 공지되지 않았습니다.`
                         : "졸업 전 학기에 맞는 일정이 공지되면 확인하세요."}{" "}
-                      {ALT_PROGRAM_COMMON.frequency} 열려요.
+                      {ALT_PROGRAM_COMMON.frequency} 열립니다.
                     </p>
                   )}
                   <div className="mt-3">
@@ -618,7 +618,7 @@ export default function Wizard() {
             <NavButtons
               onBack={() => setStep("criteria")}
               onNext={() => setStep("plan")}
-              nextLabel={selected.length > 0 ? `내 일정 만들기 (${selected.length}개)` : "시험을 골라주세요"}
+              nextLabel={selected.length > 0 ? `내 일정 만들기 (${selected.length}개)` : "시험을 선택해 주세요"}
               nextDisabled={selected.length === 0}
             />
           </section>
@@ -630,8 +630,8 @@ export default function Wizard() {
               title="내 졸업인증 일정"
               sub={
                 hasDeadline
-                  ? `${term.label} 인증 기한에서 거꾸로 계산했어요.`
-                  : "지금 볼 수 있는 가장 가까운 시험이에요."
+                  ? `${term.label} 인증 기한에서 거꾸로 계산했습니다.`
+                  : "지금 볼 수 있는 가장 가까운 시험입니다."
               }
             />
             {chosenPlans.map((p) => (
@@ -663,16 +663,16 @@ export default function Wizard() {
         {step === "notify" && (
           <section className="flex flex-col gap-5">
             <Title
-              title="마감 전에 알려드릴게요"
-              sub="접수 마감과 인증 신청 권장일의 14일 전, 3일 전, 당일에 메일을 보내요."
+              title="마감 전에 알려드립니다"
+              sub="접수 마감과 인증 신청 권장일의 14일 전, 3일 전, 당일에 메일을 보냅니다."
             />
             {notify.status === "done" ? (
               <div className="rounded-2xl border border-emerald-300 bg-emerald-50 p-5 text-sm leading-relaxed text-emerald-900">
-                <p className="text-base font-bold">알림을 등록했어요.</p>
+                <p className="text-base font-bold">알림을 등록했습니다.</p>
                 {notify.link ? (
                   <>
                     <p className="mt-1">
-                      아직 메일 발송을 설정하기 전이라, 내 일정 링크를 여기에 바로 보여드려요.
+                      아직 메일 발송을 설정하기 전이라, 내 일정 링크를 여기에 바로 표시합니다.
                     </p>
                     <a
                       href={notify.link}
@@ -683,7 +683,7 @@ export default function Wizard() {
                   </>
                 ) : (
                   <p className="mt-1">
-                    <span className="font-semibold">{email.trim()}</span> 주소로 내 일정 링크를 보냈어요.
+                    <span className="font-semibold">{email.trim()}</span> 주소로 내 일정 링크를 보냈습니다.
                     메일이 안 보이면 스팸함도 확인해 주세요.
                   </p>
                 )}
@@ -702,21 +702,23 @@ export default function Wizard() {
                 />
                 {emailFix && (
                   <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                    혹시{" "}
+                    입력한 주소를 다시 확인해 주세요.
+                    <br />
                     <button
                       type="button"
                       onClick={() => setEmail(emailFix)}
                       className="font-bold underline underline-offset-2"
                     >
                       {emailFix}
-                    </button>{" "}
-                    아닌가요? 맞으면 주소를 눌러 고쳐 주세요.
+                    </button>
+                    <br />
+                    위 주소가 맞다면 눌러서 수정할 수 있습니다.
                   </p>
                 )}
                 <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-slate-600">
                   <li>알림 받을 시험: {chosenPlans.map((p) => p.exam.name).join(", ")}</li>
-                  <li>메일로 받은 링크로 내 일정을 다시 열고, 끝낸 단계를 체크할 수 있어요.</li>
-                  <li>이메일은 알림을 보내는 데만 쓰고, 언제든 끌 수 있어요.</li>
+                  <li>메일로 받은 링크로 내 일정을 다시 열고, 끝낸 단계를 체크할 수 있습니다.</li>
+                  <li>이메일은 알림을 보내는 데만 쓰고, 언제든 끌 수 있습니다.</li>
                 </ul>
                 {notify.status === "error" && (
                   <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">{notify.message}</p>
@@ -919,10 +921,8 @@ export function Timeline({
 export function Notice() {
   return (
     <div className="rounded-2xl border-2 border-amber-400 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900">
-      <strong className="block font-bold">기준 점수와 시험 일정은 실제와 다를 수 있어요.</strong>
+      <strong className="block font-bold">기준 점수와 시험 일정은 실제와 다를 수 있습니다.</strong>
       <span className="mt-1 block">
-        글로벌캠퍼스 기준이에요.
-        <br />
         최종 기준과 마감은 학교·학과 공지에서 반드시 확인하세요.
       </span>
     </div>

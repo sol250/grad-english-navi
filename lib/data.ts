@@ -42,11 +42,11 @@ export const SCORE_VALID_YEARS = 2;
 
 /** 성적 인정 조건 (국제어학원 "학사행정 신청방법" 공지) */
 export const SCORE_RULES = [
-  "재학 중에 본 시험만 인정돼요.",
-  "응시일로부터 2년이 지나지 않은 성적이어야 해요.",
-  "정기시험 성적표만 가능해요. (특별시험·기관 토플 등 불가)",
-  "전공이 정해지기 전인 학부·계열 소속은 신청할 수 없어요.",
-  "편입·외국인 전형 등 면제 대상이 따로 있어요.",
+  "재학 중에 응시한 시험만 인정됩니다.",
+  "응시일로부터 2년이 지나지 않은 성적이어야 합니다.",
+  "정기시험 성적표만 가능합니다. (특별시험·기관 토플 등 불가)",
+  "전공이 정해지기 전인 학부·계열 소속은 신청할 수 없습니다.",
+  "편입·외국인 전형 등 면제 대상이 따로 있습니다.",
 ];
 
 export type ExamId =
@@ -283,8 +283,8 @@ export function altProgramFor(
     classTo: p.class_to,
     note:
       finishBy && term
-        ? `수업이 ${Number(p.class_to.slice(5, 7))}월 ${Number(p.class_to.slice(8, 10))}일에 끝나서 ${term.label} 전에 이수할 수 있어요. 이수 후 승인까지 걸리는 기간은 공지에서 확인하세요.`
-        : "지금 접수할 수 있는 과정이에요.",
+        ? `수업이 ${Number(p.class_to.slice(5, 7))}월 ${Number(p.class_to.slice(8, 10))}일에 끝나서 ${term.label} 전에 이수할 수 있습니다. 이수 후 승인까지 걸리는 기간은 공지에서 확인하세요.`
+        : "지금 접수할 수 있는 과정입니다.",
     sourceLabel: DB_SOURCE,
     sourceUrl: p.source_url ?? ALT_PROGRAM_COMMON.pageUrl,
   };
@@ -298,7 +298,7 @@ export const ALT_PROGRAMS: Record<string, AltProgram | undefined> = {
     applyTo: "2026-12-18",
     classFrom: "2026-12-28",
     classTo: "2027-01-15",
-    note: "공지에 따르면 이수를 마치면 2027년 2월 졸업이 가능해요. 승인은 이수 후 7일 이내에 처리돼요.",
+    note: "공지에 따르면 이수를 마치면 2027년 2월 졸업이 가능합니다. 승인은 이수 후 7일 이내에 처리됩니다.",
     sourceLabel: "국제어학원 공지 (2026.11.04)",
     sourceUrl: "https://www.gachon.ac.kr/bbs/languagecenter/342/126739/artclView.do",
   },

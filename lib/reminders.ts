@@ -24,7 +24,7 @@ export type Reminder = {
 };
 
 function dLabel(days: number): string {
-  return days === 0 ? "오늘이에요" : `${days}일 남았어요`;
+  return days === 0 ? "오늘입니다" : `${days}일 남았습니다`;
 }
 
 /** 오늘 이 학생에게 보내야 할 알림. 이미 체크한 단계는 알리지 않는다. */
@@ -55,7 +55,7 @@ export function dueReminders(sub: Subscriber, schedule: ScheduleData, today: str
       targetKey: `${exam.id}:${s.registrationDeadline}:${left}`,
       title: plan.rolling ? `${exam.name} 늦어도 접수해야 하는 날 ${dTag}` : `${exam.name} ${word} 마감 ${dTag}`,
       line: plan.rolling
-        ? `${exam.name}은 수시 응시예요. 늦어도 접수해야 하는 날이 ${dLabel(left)}: ${formatDate(s.registrationDeadline)} (늦어도 ${formatDate(s.testDate)}까지 응시)`
+        ? `${exam.name}은 수시 응시입니다. 늦어도 접수해야 하는 날이 ${dLabel(left)}: ${formatDate(s.registrationDeadline)} (늦어도 ${formatDate(s.testDate)}까지 응시)`
         : `${exam.name} ${word} 마감이 ${dLabel(left)}: ${formatDate(s.registrationDeadline)} (${s.round}, 시험일 ${formatDate(s.testDate)})`,
     });
   }
@@ -94,11 +94,11 @@ export async function sendDailyReminders(
       to: sub.email,
       subject: `[졸업영어 내비] ${fresh[0].title}${fresh.length > 1 ? ` 외 ${fresh.length - 1}건` : ""}`,
       lines: [
-        "졸업 영어인증 일정 알림이에요.",
+        "졸업 영어인증 일정 알림입니다.",
         "",
         ...fresh.map((r) => `· ${r.line}`),
         "",
-        "이미 끝낸 단계는 내 일정에서 체크하면 더 알리지 않아요.",
+        "이미 끝낸 단계는 내 일정에서 체크하면 더 이상 알리지 않습니다.",
       ],
       button: { label: "내 일정 열기", url: `${baseUrl}/me/${sub.token}` },
     });
@@ -139,9 +139,9 @@ export async function notifyScheduleChanges(
     summary.subscribers += 1;
     const result = await sendMail({
       to: sub.email,
-      subject: `[졸업영어 내비] ${names.get(mine[0].exam) ?? mine[0].exam} 일정이 바뀌었어요`,
+      subject: `[졸업영어 내비] ${names.get(mine[0].exam) ?? mine[0].exam} 일정이 바뀌었습니다`,
       lines: [
-        "선택한 시험의 일정이 바뀌어 알려드려요.",
+        "선택한 시험의 일정이 바뀌어 알려드립니다.",
         "",
         ...mine.map((c) => `· ${names.get(c.exam) ?? c.exam} ${c.round}: ${c.line}`),
         "",

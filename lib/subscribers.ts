@@ -37,7 +37,7 @@ export async function registerSubscriber(input: {
     .eq("email", input.email)
     .order("created_at", { ascending: true })
     .limit(1);
-  if (existing.error) throw new Error(`등록 정보를 확인하지 못했어요: ${existing.error.message}`);
+  if (existing.error) throw new Error(`등록 정보를 확인하지 못했습니다: ${existing.error.message}`);
 
   // 진행 체크는 그대로 두고, 고른 회차만 이번 등록 내용으로 바꾼다.
   const before = cleanProgress(existing.data[0]?.progress, input.exams);
@@ -69,7 +69,7 @@ export async function registerSubscriber(input: {
           .from("subscribers")
           .insert({ ...settings, email: input.email, token: randomBytes(24).toString("base64url") });
   const { data, error } = await query.select(COLUMNS).single();
-  if (error) throw new Error(`알림을 등록하지 못했어요: ${error.message}`);
+  if (error) throw new Error(`알림을 등록하지 못했습니다: ${error.message}`);
   return data as Subscriber;
 }
 
@@ -80,7 +80,7 @@ export async function subscriberByToken(token: string): Promise<Subscriber | nul
     .select(COLUMNS)
     .eq("token", token)
     .maybeSingle();
-  if (error) throw new Error(`내 정보를 가져오지 못했어요: ${error.message}`);
+  if (error) throw new Error(`내 정보를 가져오지 못했습니다: ${error.message}`);
   return (data as Subscriber | null) ?? null;
 }
 
@@ -89,7 +89,7 @@ export async function activeSubscribers(): Promise<Subscriber[]> {
     .from("subscribers")
     .select(COLUMNS)
     .is("unsubscribed_at", null);
-  if (error) throw new Error(`등록된 학생 목록을 가져오지 못했어요: ${error.message}`);
+  if (error) throw new Error(`등록된 학생 목록을 가져오지 못했습니다: ${error.message}`);
   return data as Subscriber[];
 }
 
@@ -126,7 +126,7 @@ export function cleanChoices(raw: unknown, exams: string[]): Choices {
 
 export async function saveProgress(id: string, progress: Progress): Promise<void> {
   const { error } = await db().from("subscribers").update({ progress }).eq("id", id);
-  if (error) throw new Error(`진행 상황을 저장하지 못했어요: ${error.message}`);
+  if (error) throw new Error(`진행 상황을 저장하지 못했습니다: ${error.message}`);
 }
 
 export async function setUnsubscribed(id: string, off: boolean): Promise<void> {
@@ -134,7 +134,7 @@ export async function setUnsubscribed(id: string, off: boolean): Promise<void> {
     .from("subscribers")
     .update({ unsubscribed_at: off ? new Date().toISOString() : null })
     .eq("id", id);
-  if (error) throw new Error(`알림 설정을 저장하지 못했어요: ${error.message}`);
+  if (error) throw new Error(`알림 설정을 저장하지 못했습니다: ${error.message}`);
 }
 
 function maskEmail(email: string): string {
@@ -166,7 +166,7 @@ export async function claimNotification(
     .insert({ subscriber_id: subscriberId, kind, target_key: targetKey });
   if (!error) return true;
   if (error.code === "23505") return false; // 이미 보낸 알림
-  throw new Error(`알림 기록을 저장하지 못했어요: ${error.message}`);
+  throw new Error(`알림 기록을 저장하지 못했습니다: ${error.message}`);
 }
 
 /** 메일 발송이 실패했을 때 기록을 지워 다음 날 다시 시도하게 한다. */
