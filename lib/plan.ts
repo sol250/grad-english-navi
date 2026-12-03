@@ -1,13 +1,11 @@
 // 규칙 기반 계산. AI를 쓰지 않는다. (설계서 F1~F3)
 import {
   CRITERIA,
-  EXAMS,
   GRAD_TERMS,
   PROCESSING_DAYS,
   SCORE_VALID_YEARS,
   type CriteriaRow,
   type Exam,
-  type ExamId,
   type Session,
 } from "./data";
 
@@ -76,11 +74,30 @@ export function judgeCriteria(year: number, dept: string | null): CriteriaResult
 }
 
 /** 시험별 내 기준을 사람이 읽는 글자로 */
-export function criterionFor(row: CriteriaRow, examId: ExamId): string {
-  const exam = EXAMS.find((e) => e.id === examId)!;
-  if (exam.criterion === "toeic") return `${row.toeic}점 이상`;
-  if (exam.criterion === "toeicSpeaking") return `${row.toeicSpeaking} 이상`;
-  return `${row.opic} 이상`;
+export function criterionFor(row: CriteriaRow, exam: Exam): string {
+  switch (exam.criterion) {
+    case "toeic":
+      return `${row.toeic}점 이상`;
+    case "toeicSpeaking":
+      return `${row.toeicSpeaking} 이상`;
+    case "opic":
+      return `${row.opic} 이상`;
+    case "toefl":
+      return `${row.toefl}점 이상`;
+    case "gtelp":
+      return `${row.gtelp} 이상`;
+    case "teps":
+      return `${row.teps}점 이상`;
+    case "ielts":
+      return `${row.ielts} 이상`;
+    case "hsk":
+      return "3급 이상";
+  }
+}
+
+/** 이 학과에서 인정되는 시험인지 (HSK는 일부 학과에서 인정되지 않는다) */
+export function examAllowed(row: CriteriaRow | null, exam: Exam): boolean {
+  return exam.criterion !== "hsk" || row === null || row.hsk;
 }
 
 // ---------- F2·F3. 응시 가능 시험과 역산 일정 ----------
@@ -108,13 +125,27 @@ export type ExamPlan = {
   rolling: boolean;
   /** 이 졸업 학기에 맞는 회차가 아직 공지되지 않았는지 */
   notAnnounced: boolean;
+  /** 승인된 일정이 아직 없는 시험인지 (기준과 공식 사이트만 안내) */
+  noSchedule: boolean;
 };
 
-export function planExam(examId: ExamId, termId: string, today: string): ExamPlan {
-  const exam = EXAMS.find((e) => e.id === examId)!;
+export function planExam(exam: Exam, termId: string, today: string): ExamPlan {
   const { applyBy } = deadlines(termId);
+  const rule = exam.rolling;
 
-  if (exam.kind === "fixed") {
+  if (!rule && exam.sessions.length === 0) {
+    return {
+      exam,
+      feasible: [],
+      recommended: null,
+      last: null,
+      rolling: false,
+      notAnnounced: false,
+      noSchedule: true,
+    };
+  }
+
+  if (!rule) {
     const open = exam.sessions.filter((s) => s.registrationDeadline >= today);
     const feasible = applyBy ? open.filter((s) => s.scoreReleaseDate <= applyBy) : open;
     // 공지된 마지막 회차가 기한보다 한참 앞에서 끝나면, 뒤 일정은 아직 공지 전이다.
@@ -128,17 +159,18 @@ export function planExam(examId: ExamId, termId: string, today: string): ExamPla
       last: feasible.length > 0 ? feasible[feasible.length - 1] : null,
       rolling: false,
       notAnnounced,
+      noSchedule: false,
     };
   }
 
   // 수시 응시형: 가장 빠른 시험일과 가장 늦은 시험일을 규칙으로 계산
   const toSession = (testDate: string, round: string): Session => ({
     round,
-    registrationDeadline: addDays(testDate, -exam.registerLeadDays),
+    registrationDeadline: addDays(testDate, -rule.registerLeadDays),
     testDate,
-    scoreReleaseDate: addDays(testDate, exam.resultDays),
+    scoreReleaseDate: addDays(testDate, rule.resultDays),
   });
-  const earliestTest = addDays(today, exam.registerLeadDays);
+  const earliestTest = addDays(today, rule.registerLeadDays);
   const recommended = toSession(earliestTest, "가장 빠른 응시");
   if (!applyBy) {
     return {
@@ -148,11 +180,20 @@ export function planExam(examId: ExamId, termId: string, today: string): ExamPla
       last: null,
       rolling: true,
       notAnnounced: false,
+      noSchedule: false,
     };
   }
-  const latestTest = addDays(applyBy, -exam.resultDays);
+  const latestTest = addDays(applyBy, -rule.resultDays);
   if (earliestTest > latestTest) {
-    return { exam, feasible: [], recommended: null, last: null, rolling: true, notAnnounced: false };
+    return {
+      exam,
+      feasible: [],
+      recommended: null,
+      last: null,
+      rolling: true,
+      notAnnounced: false,
+      noSchedule: false,
+    };
   }
   const last = toSession(latestTest, "가장 늦은 응시");
   return {
@@ -162,11 +203,13 @@ export function planExam(examId: ExamId, termId: string, today: string): ExamPla
     last,
     rolling: true,
     notAnnounced: false,
+    noSchedule: false,
   };
 }
 
 /** 시험 카드에 붙는 한 줄 상태 */
 export function planBadge(plan: ExamPlan, hasDeadline: boolean): string {
+  if (plan.noSchedule) return "일정 준비 중";
   if (plan.feasible.length === 0) {
     if (plan.notAnnounced) return "일정 공지 전";
     return hasDeadline ? "기한 전 성적 불가" : "신청 가능한 회차 없음";

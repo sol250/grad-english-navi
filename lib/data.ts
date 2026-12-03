@@ -1,7 +1,9 @@
 // 학과·학번별 기준 점수는 공식 HWP에서 뽑은 lib/criteria.generated.ts 를 쓴다.
 // 교내 모의시험 일정과 대체프로그램은 국제어학원 공지의 실제 값이다.
-// ⚠️ 공인시험(TOEIC·TOEIC Speaking·OPIc) 회차 일정은 아직 "예시"다.
-//    실제 일정은 AI가 시험 공식 홈페이지 공지에서 뽑아 채운다.
+// 공인시험 8종의 회차 일정은 여기 적지 않는다. AI가 공식 공지에서 읽고
+// 운영자가 승인한 값이 DB에 들어오면 buildExams 가 채운다. 없으면 "일정 준비 중"이다.
+
+import type { ScheduleData } from "./db";
 
 export { CRITERIA, type CriteriaRow } from "./criteria.generated";
 
@@ -51,6 +53,11 @@ export type ExamId =
   | "toeic"
   | "toeic-speaking"
   | "opic"
+  | "toefl"
+  | "gtelp"
+  | "teps"
+  | "ielts"
+  | "hsk"
   | "mock-toeic"
   | "mock-speaking"
   | "mock-opic";
@@ -64,7 +71,15 @@ export const EXAM_GROUPS: { id: ExamGroupId; title: string; summary: string }[] 
 ];
 
 /** 어떤 기준 점수를 적용하는지 */
-export type CriterionKind = "toeic" | "toeicSpeaking" | "opic";
+export type CriterionKind =
+  | "toeic"
+  | "toeicSpeaking"
+  | "opic"
+  | "toefl"
+  | "gtelp"
+  | "teps"
+  | "ielts"
+  | "hsk";
 
 type ExamBase = {
   id: ExamId;
@@ -75,28 +90,16 @@ type ExamBase = {
   fee?: string;
   siteName: string;
   siteUrl: string;
-  /** true 면 회차 날짜가 예시 값이다 */
-  example: boolean;
   /** 일정 출처 */
   scheduleSource?: string;
 };
 
-/** 정기 회차형: 회차마다 접수 마감·시험일·성적 발표일이 정해져 있다. */
-export type FixedExam = ExamBase & {
-  kind: "fixed";
+export type Exam = ExamBase & {
+  /** 정해진 회차 (접수 마감 빠른 순). 수시 응시형이거나 일정이 없으면 빈 배열 */
   sessions: Session[];
+  /** 수시 응시형이면 "시험일 + N일 = 성적 발표" 규칙. 아니면 null */
+  rolling: { registerLeadDays: number; resultDays: number } | null;
 };
-
-/** 수시 응시형: 회차 대신 "시험일 + N일 = 성적 발표" 규칙으로 계산한다. */
-export type RollingExam = ExamBase & {
-  kind: "rolling";
-  /** 시험일 며칠 전까지 접수해야 하는지 */
-  registerLeadDays: number;
-  /** 시험일 며칠 뒤 성적이 나오는지 */
-  resultDays: number;
-};
-
-export type Exam = FixedExam | RollingExam;
 
 export type Session = {
   round: string;
@@ -107,33 +110,7 @@ export type Session = {
   scoreReleaseDate: string;
 };
 
-function addDaysISO(iso: string, days: number): string {
-  const d = new Date(iso + "T00:00:00Z");
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
-/** 예시 회차 생성기. 실제 일정은 AI가 공식 공지에서 뽑아 채운다. */
-function exampleSessions(
-  first: string,
-  last: string,
-  stepDays: number,
-  registerLead: number,
-  scoreLag: number,
-): Session[] {
-  const out: Session[] = [];
-  let n = 1;
-  for (let t = first; t <= last; t = addDaysISO(t, stepDays)) {
-    out.push({
-      round: `예시 ${n}회차`,
-      registrationDeadline: addDaysISO(t, -registerLead),
-      testDate: t,
-      scoreReleaseDate: addDaysISO(t, scoreLag),
-    });
-    n += 1;
-  }
-  return out;
-}
+export type Campus = "global" | "medical";
 
 const MOCK_SOURCE = "국제어학원 공지 (2026.08.03) 겨울방학 일정";
 const MOCK_SITE = { siteName: "교내 모의시험 신청", siteUrl: "https://gcu.english.co.kr" };
@@ -162,78 +139,98 @@ function mockSessions(which: "both" | "tue" | "thu"): Session[] {
   }));
 }
 
-export const EXAMS: Exam[] = [
-  {
-    id: "toeic",
-    group: "official",
-    kind: "fixed",
-    name: "TOEIC",
-    criterion: "toeic",
-    siteName: "TOEIC 공식 사이트",
-    siteUrl: "https://exam.toeic.co.kr",
-    example: true,
-    sessions: exampleSessions("2026-11-29", "2027-06-27", 14, 13, 11),
-  },
-  {
-    id: "toeic-speaking",
-    group: "official",
-    kind: "fixed",
-    name: "TOEIC Speaking",
-    criterion: "toeicSpeaking",
-    siteName: "TOEIC Speaking 공식 사이트",
-    siteUrl: "https://www.toeicswt.co.kr",
-    example: true,
-    sessions: exampleSessions("2026-12-05", "2027-06-26", 7, 5, 5),
-  },
-  {
-    id: "opic",
-    group: "official",
-    kind: "rolling",
-    name: "OPIc",
-    criterion: "opic",
-    siteName: "OPIc 공식 사이트",
-    siteUrl: "https://www.opic.or.kr",
-    example: true,
-    registerLeadDays: 3,
-    resultDays: 5,
-  },
+const official = (
+  id: ExamId,
+  name: string,
+  criterion: CriterionKind,
+  siteName: string,
+  siteUrl: string,
+): Exam => ({ id, group: "official", name, criterion, siteName, siteUrl, sessions: [], rolling: null });
+
+/** DB에 승인된 일정이 없을 때의 기본값. 공인시험은 일정이 비어 있다. */
+const BASE_EXAMS: Exam[] = [
+  official("toeic", "TOEIC", "toeic", "TOEIC 공식 사이트", "https://exam.toeic.co.kr"),
+  official(
+    "toeic-speaking",
+    "TOEIC Speaking",
+    "toeicSpeaking",
+    "TOEIC Speaking 공식 사이트",
+    "https://www.toeicswt.co.kr",
+  ),
+  official("opic", "OPIc", "opic", "OPIc 공식 사이트", "https://www.opic.or.kr"),
+  official("toefl", "TOEFL iBT", "toefl", "TOEFL 공식 사이트", "https://www.ets.org/ko/toefl"),
+  official("gtelp", "G-TELP", "gtelp", "G-TELP 공식 사이트", "https://www.g-telp.co.kr:335/"),
+  official("teps", "TEPS", "teps", "TEPS 공식 사이트", "https://www.teps.or.kr"),
+  official("ielts", "IELTS", "ielts", "IELTS 공식 사이트", "https://www.ielts.org"),
+  official("hsk", "HSK", "hsk", "HSK 한국사무국", "https://www.hsk.or.kr"),
   {
     id: "mock-toeic",
     group: "mock",
-    kind: "fixed",
     name: "모의토익",
     criterion: "toeic",
     fee: "5,000원",
     ...MOCK_SITE,
-    example: false,
     scheduleSource: MOCK_SOURCE,
     sessions: mockSessions("both"),
+    rolling: null,
   },
   {
     id: "mock-speaking",
     group: "mock",
-    kind: "fixed",
     name: "모의토익스피킹",
     criterion: "toeicSpeaking",
     fee: "15,000원",
     ...MOCK_SITE,
-    example: false,
     scheduleSource: MOCK_SOURCE,
     sessions: mockSessions("tue"),
+    rolling: null,
   },
   {
     id: "mock-opic",
     group: "mock",
-    kind: "fixed",
     name: "모의오픽",
     criterion: "opic",
     fee: "15,000원",
     ...MOCK_SITE,
-    example: false,
     scheduleSource: MOCK_SOURCE,
     sessions: mockSessions("thu"),
+    rolling: null,
   },
 ];
+
+const DB_SOURCE = "AI가 공지에서 읽고 운영자가 확인한 일정";
+
+/**
+ * 기본값 위에 DB의 승인된 일정을 덮어쓴다. DB에 그 시험의 일정이 있으면 DB 값을,
+ * 없으면 기본값을 쓴다. 캠퍼스가 적힌 회차는 내 캠퍼스 것만 남긴다.
+ */
+export function buildExams(schedule: ScheduleData | null, campus: Campus): Exam[] {
+  if (!schedule) return BASE_EXAMS;
+  return BASE_EXAMS.map((base) => {
+    const rule = schedule.rules.find((r) => r.exam === base.id);
+    const rows = schedule.sessions.filter((r) => r.exam === base.id);
+    if (!rule && rows.length === 0) return base;
+    const sessions: Session[] = rows
+      .filter((r) => r.campus === null || r.campus === campus)
+      .filter((r) => r.test_dates.length > 0)
+      .map((r) => ({
+        round: r.round.replace(/^(글로벌|메디컬)캠퍼스\s*/, ""),
+        registrationDeadline: r.registration_deadline,
+        testDate: r.test_dates[0],
+        altTestDate: r.test_dates[1],
+        scoreReleaseDate: r.score_release_date,
+      }))
+      .sort((a, b) => a.registrationDeadline.localeCompare(b.registrationDeadline));
+    return {
+      ...base,
+      scheduleSource: DB_SOURCE,
+      sessions,
+      rolling: rule
+        ? { registerLeadDays: rule.register_lead_days ?? 0, resultDays: rule.result_days }
+        : null,
+    };
+  });
+}
 
 /** 졸업인증 대체프로그램 (국제어학원 공지) */
 export type AltProgram = {

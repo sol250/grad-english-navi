@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import type { ScheduleData } from "@/lib/db";
 import {
   ADMISSION_YEARS,
   ALT_PROGRAMS,
   ALT_PROGRAM_COMMON,
   CRITERIA_SOURCE,
-  EXAMS,
+  buildExams,
   EXAM_GROUPS,
   GRAD_TERMS,
   PROCESSING_DAYS,
@@ -17,6 +18,7 @@ import {
 import { saveScheduleImage } from "@/lib/exportImage";
 import {
   criterionFor,
+  examAllowed,
   dday,
   deadlines,
   departmentsOf,
@@ -33,6 +35,11 @@ import {
 
 type Step = "start" | "input" | "criteria" | "exams" | "plan" | "notify";
 type OpenGroup = ExamGroupId | "alt" | null;
+type NotifyState =
+  | { status: "idle" }
+  | { status: "sending" }
+  | { status: "error"; message: string }
+  | { status: "done"; link: string | null };
 
 const STEP_ORDER: Step[] = ["input", "criteria", "exams", "plan", "notify"];
 const STEP_LABEL: Record<Step, string> = {
@@ -52,7 +59,7 @@ function localToday(): string {
 }
 
 /** 가까운 날짜는 월/일(요일), 1년 넘게 남은 날짜는 연도까지 */
-function showDate(today: string, iso: string): string {
+export function showDate(today: string, iso: string): string {
   return diffDays(today, iso) > 300 ? formatDateLong(iso) : formatDate(iso);
 }
 
@@ -81,14 +88,57 @@ export default function Wizard() {
   const criteria = year !== null ? judgeCriteria(year, dept) : null;
   const row = criteria?.status === "ok" ? criteria.row : null;
 
+  // 승인된 실제 일정. 못 가져오면 기본 일정으로 계속 동작한다.
+  const [schedule, setSchedule] = useState<ScheduleData | null>(null);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/schedule")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: ScheduleData | null) => {
+        if (alive && json) setSchedule(json);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   const plans: ExamPlan[] = useMemo(() => {
     if (!today) return [];
-    return EXAMS.map((e) => planExam(e.id, termId, today));
-  }, [today, termId]);
+    return buildExams(schedule, "global")
+      .filter((e) => examAllowed(row, e))
+      .map((e) => planExam(e, termId, today));
+  }, [today, termId, schedule, row]);
   const chosenPlans = plans.filter((p) => selected.includes(p.exam.id) && p.recommended);
 
   const canSubmitInput = year !== null && (dept !== null || !hasTable);
   const altProgram = ALT_PROGRAMS[termId];
+
+  const [email, setEmail] = useState("");
+  const [notify, setNotify] = useState<NotifyState>({ status: "idle" });
+
+  async function subscribe() {
+    if (year === null) return;
+    setNotify({ status: "sending" });
+    try {
+      const res = await fetch("/api/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email,
+          year,
+          dept,
+          termId,
+          exams: chosenPlans.map((p) => p.exam.id),
+        }),
+      });
+      const json = (await res.json()) as { error?: string; link?: string };
+      if (!res.ok) setNotify({ status: "error", message: json.error ?? "등록하지 못했어요." });
+      else setNotify({ status: "done", link: json.link ?? null });
+    } catch {
+      setNotify({ status: "error", message: "서버에 연결하지 못했어요." });
+    }
+  }
 
   function toggleExam(id: ExamId) {
     setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -99,9 +149,9 @@ export default function Wizard() {
     saveScheduleImage({
       subtitle: `${year}학번${dept ? ` · ${dept}` : ""} · ${term.label}`,
       sections: chosenPlans.map((p) => ({
-        name: `${p.exam.name}${p.exam.example ? " (예시 일정)" : ""}`,
+        name: p.exam.name,
         note: planNote(p, hasDeadline),
-        items: timelineItems(p, termId, row ? criterionFor(row, p.exam.id) : null).map((it) => ({
+        items: timelineItems(p, termId, row ? criterionFor(row, p.exam) : null).map((it) => ({
           label: it.label,
           dateText: showDate(today, it.date),
           dday: dday(today, it.date),
@@ -356,6 +406,34 @@ export default function Wizard() {
                       {groupPlans.map((p) => {
                         const ok = p.feasible.length > 0;
                         const on = selected.includes(p.exam.id);
+                        if (p.noSchedule) {
+                          return (
+                            <div
+                              key={p.exam.id}
+                              className="rounded-xl border border-slate-200 bg-slate-50 p-4"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-slate-900">{p.exam.name}</span>
+                                <span className="shrink-0 rounded-full bg-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600">
+                                  일정 준비 중
+                                </span>
+                              </div>
+                              {row && (
+                                <p className="mt-2 text-sm font-semibold text-blue-800">
+                                  내 기준: {criterionFor(row, p.exam)}
+                                </p>
+                              )}
+                              <a
+                                href={p.exam.siteUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="mt-1 block text-xs text-blue-700 underline underline-offset-2"
+                              >
+                                시험 일정은 {p.exam.siteName}에서 확인하세요
+                              </a>
+                            </div>
+                          );
+                        }
                         return (
                           <button
                             key={p.exam.id}
@@ -392,12 +470,12 @@ export default function Wizard() {
                             )}
                             {row && (
                               <p className="mt-1 text-sm font-semibold text-blue-800">
-                                내 기준: {criterionFor(row, p.exam.id)}
+                                내 기준: {criterionFor(row, p.exam)}
                               </p>
                             )}
                             <p className="mt-1 text-xs text-slate-500">
                               {p.exam.fee ? `응시료 ${p.exam.fee} · ` : ""}
-                              {p.exam.example ? "회차 날짜는 예시예요" : p.exam.scheduleSource}
+                              {p.exam.scheduleSource}
                             </p>
                           </button>
                         );
@@ -503,7 +581,7 @@ export default function Wizard() {
                 plan={p}
                 today={today}
                 note={planNote(p, hasDeadline)}
-                items={timelineItems(p, termId, row ? criterionFor(row, p.exam.id) : null)}
+                items={timelineItems(p, termId, row ? criterionFor(row, p.exam) : null)}
               />
             ))}
             <button
@@ -528,20 +606,55 @@ export default function Wizard() {
               title="마감 전에 알려드릴게요"
               sub="접수 마감과 인증 신청 권장일의 14일 전, 3일 전, 당일에 메일을 보내요."
             />
-            <input
-              type="email"
-              disabled
-              placeholder="이메일 주소"
-              className="w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-base"
-            />
-            <div className="rounded-2xl border border-dashed border-slate-300 p-5 text-sm leading-relaxed text-slate-600">
-              <p className="font-semibold text-slate-800">다음 주에 구현할 부분</p>
-              <ul className="mt-2 list-disc pl-5">
-                <li>이메일 등록과 개인 링크로 &lsquo;내 일정&rsquo; 다시 열기</li>
-                <li>접수·응시·성적 확인·인증 신청 진행 체크</li>
-                <li>AI가 시험 공식 홈페이지 공지를 읽어 일정을 채우고, 일정이 바뀌면 알림</li>
-              </ul>
-            </div>
+            {notify.status === "done" ? (
+              <div className="rounded-2xl border border-emerald-300 bg-emerald-50 p-5 text-sm leading-relaxed text-emerald-900">
+                <p className="text-base font-bold">알림을 등록했어요.</p>
+                {notify.link ? (
+                  <>
+                    <p className="mt-1">
+                      아직 메일 발송을 설정하기 전이라, 내 일정 링크를 여기에 바로 보여드려요.
+                    </p>
+                    <a
+                      href={notify.link}
+                      className="mt-3 block rounded-xl bg-emerald-700 px-4 py-3 text-center text-base font-bold text-white"
+                    >
+                      내 일정 열기
+                    </a>
+                  </>
+                ) : (
+                  <p className="mt-1">
+                    내 일정 링크를 메일로 보냈어요. 메일이 안 보이면 스팸함도 확인해 주세요.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <>
+                <input
+                  type="email"
+                  inputMode="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="이메일 주소"
+                  aria-label="이메일 주소"
+                  className="w-full rounded-xl border border-slate-300 px-4 py-3 text-base"
+                />
+                <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-slate-600">
+                  <li>알림 받을 시험: {chosenPlans.map((p) => p.exam.name).join(", ")}</li>
+                  <li>메일로 받은 링크로 내 일정을 다시 열고, 끝낸 단계를 체크할 수 있어요.</li>
+                  <li>이메일은 알림을 보내는 데만 쓰고, 언제든 끌 수 있어요.</li>
+                </ul>
+                {notify.status === "error" && (
+                  <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">{notify.message}</p>
+                )}
+                <PrimaryButton
+                  onClick={subscribe}
+                  disabled={notify.status === "sending" || email.trim() === ""}
+                >
+                  {notify.status === "sending" ? "등록하는 중…" : "알림 받기"}
+                </PrimaryButton>
+              </>
+            )}
             <NavButtons onBack={() => setStep("plan")} />
           </section>
         )}
@@ -603,7 +716,7 @@ function GroupHeader({
   );
 }
 
-function Timeline({
+export function Timeline({
   plan,
   today,
   note,
@@ -619,11 +732,6 @@ function Timeline({
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-lg font-bold text-slate-900">
           {plan.exam.name}
-          {plan.exam.example && (
-            <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 align-middle text-xs font-semibold text-amber-800">
-              예시 일정
-            </span>
-          )}
         </h3>
         <a
           href={plan.exam.siteUrl}
@@ -665,7 +773,7 @@ function Timeline({
   );
 }
 
-function Notice() {
+export function Notice() {
   return (
     <div className="rounded-2xl border-2 border-amber-400 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900">
       <strong className="font-bold">정확하지 않을 수 있어요.</strong> 기준과 마감은 반드시 학교·학과
