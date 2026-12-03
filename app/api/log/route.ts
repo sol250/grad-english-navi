@@ -1,8 +1,8 @@
 import { ADMISSION_YEARS, ALT_ID, buildExams, validTermId } from "@/lib/data";
 import { db, dbConfigured } from "@/lib/db";
 
-/** 기록하는 단계 이름. 화면 단계와, 알림 등록을 마친 순간이다. */
-const STEPS = new Set(["start", "input", "criteria", "exams", "plan", "notify", "subscribed"]);
+/** 기록하는 단계 이름. 화면 단계와, 캘린더 버튼을 누른 순간·메일 알림 등록을 마친 순간이다. */
+const STEPS = new Set(["start", "input", "criteria", "exams", "plan", "notify", "send", "calendar", "subscribed"]);
 
 type Body = {
   visit?: unknown;

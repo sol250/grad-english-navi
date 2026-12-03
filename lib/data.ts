@@ -110,7 +110,7 @@ export type ExamGroupId = "official" | "mock";
 
 export const EXAM_GROUPS: { id: ExamGroupId; title: string; summary: string }[] = [
   { id: "official", title: "공인시험", summary: "정기시험 성적으로 인증 신청" },
-  { id: "mock", title: "교내 모의시험", summary: "5,000원부터 · 기준 넘으면 자동 인증" },
+  { id: "mock", title: "교내 모의시험", summary: "기준 충족 시 자동 인증" },
 ];
 
 /** 어떤 기준 점수를 적용하는지 */

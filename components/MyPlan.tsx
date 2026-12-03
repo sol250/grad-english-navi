@@ -182,9 +182,11 @@ function Body({
           </>
         ) : (
           <>
-            <p className="mt-2 text-xl font-bold">미리 인증해 두면 졸업까지 유지됩니다</p>
+            <p className="mt-2 text-xl font-bold">미리 인증하면 졸업 시까지 유지됩니다</p>
             <p className="mt-1 text-sm text-blue-100">
-              성적은 응시일부터 2년 안에 인증 신청해야 합니다. 성적이 나오면 바로 신청하세요.
+              성적은 응시일부터 2년 안에 인증 신청해야 합니다.
+              <br />
+              성적이 발표되면 바로 신청하세요.
             </p>
           </>
         )}
@@ -211,7 +213,8 @@ function Body({
                   </span>
                 </div>
                 <p className="mt-2 text-sm text-slate-600">
-                  지금 안내할 수 있는 회차가 없습니다. 새 일정이 올라오면 이 화면에 나타납니다.
+                  현재 안내할 수 있는 회차가 없습니다.
+                  <br />새 일정이 등록되면 이 화면에 표시됩니다.
                 </p>
                 <a
                   href={p.exam.siteUrl}
@@ -241,7 +244,8 @@ function Body({
             <div className="rounded-2xl border border-slate-200 p-5">
               <h3 className="text-lg font-bold text-slate-900">대체프로그램</h3>
               <p className="mt-2 text-sm text-slate-600">
-                지금 안내할 수 있는 과정이 없습니다. 새 일정이 올라오면 이 화면에 나타납니다.
+                현재 안내할 수 있는 과정이 없습니다.
+                <br />새 일정이 등록되면 이 화면에 표시됩니다.
               </p>
             </div>
           )}
@@ -255,7 +259,9 @@ function Body({
       )}
 
       <p className="text-xs leading-relaxed text-slate-500">
-        끝낸 단계를 누르면 저장됩니다. 체크한 단계는 더 이상 알리지 않습니다.
+        완료한 단계를 누르면 저장됩니다.
+        <br />
+        체크한 단계는 더 이상 알리지 않습니다.
         {saving ? " 저장하는 중…" : ""}
       </p>
 
@@ -267,10 +273,10 @@ function Body({
         </p>
         <p className="mt-1">
           {me.unsubscribed
-            ? "지금은 알림이 꺼져 있습니다."
+            ? "현재 알림이 꺼져 있습니다."
             : hasDeadline
-              ? "접수 마감과 인증 신청 권장일의 14일 전, 3일 전, 당일에 메일을 보냅니다."
-              : "접수 마감 14일 전, 3일 전, 당일과 성적 발표일에 메일을 보냅니다."}
+              ? "접수 마감과 인증 신청 권장일의 7일 전, 3일 전, 당일에 메일을 보냅니다."
+              : "접수 마감 7일 전, 3일 전, 당일과 성적 발표일에 메일을 보냅니다."}
         </p>
         <button
           type="button"

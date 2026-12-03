@@ -274,7 +274,7 @@ export function planBadge(plan: ExamPlan, hasDeadline: boolean): string {
     return hasDeadline ? "기한 전 성적 불가" : "신청 가능한 회차 없음";
   }
   if (plan.rolling) return "수시 응시";
-  return hasDeadline ? `응시 기회 ${plan.feasible.length}회` : "지금 신청 가능";
+  return hasDeadline ? `응시 기회 ${plan.feasible.length}회` : "현재 신청 가능";
 }
 
 /** 일정표 위에 붙는 한 줄 설명 */
@@ -285,7 +285,7 @@ export function planNote(plan: ExamPlan, hasDeadline: boolean): string {
   if (!hasDeadline) {
     if (plan.rolling) return "수시 응시 · 원하는 날짜에 응시할 수 있습니다";
     if (at < 0) return "접수한 회차입니다";
-    return at === 0 ? "지금 신청할 수 있는 가장 가까운 회차입니다" : "직접 고른 회차입니다";
+    return at === 0 ? "현재 신청할 수 있는 가장 가까운 회차입니다" : "직접 선택한 회차입니다";
   }
   if (plan.rolling) {
     return plan.last ? `수시 응시 · 응시 기한 ${formatDate(plan.last.testDate)}` : "수시 응시";
@@ -333,7 +333,7 @@ export function timelineItems(
     items.push({
       label: latest ? "접수 기한" : mock ? "신청 마감" : "접수 마감",
       date: s.registrationDeadline,
-      hint: latest ? "자리가 일찍 찰 수 있어 미리 접수 권장" : "",
+      hint: latest ? "조기 마감될 수 있어 미리 접수 권장" : "",
       link: site,
     });
   }
@@ -371,7 +371,7 @@ export function timelineItems(
       label: "인증 기한",
       date: certifyBy,
       hint: mock
-        ? "기준을 넘으면 3~5일 안에 자동 인증 (따로 신청 안 해도 됨)"
+        ? "기준 충족 시 3~5일 안에 자동 인증 (별도 신청 불필요)"
         : "학사안내 기준, 이날까지 인증 완료",
       accent: mock,
     });
@@ -379,7 +379,7 @@ export function timelineItems(
     items.push({
       label: "성적 유효기간",
       date: addYears(s.testDate, SCORE_VALID_YEARS),
-      hint: `시험일로부터 ${SCORE_VALID_YEARS}년 · 이 전에 인증 신청을 마쳐야 합니다`,
+      hint: `시험일로부터 ${SCORE_VALID_YEARS}년 · 이 날짜 전에 인증 신청을 완료해야 합니다`,
       accent: true,
     });
   }

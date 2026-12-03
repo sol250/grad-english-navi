@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ScheduleData } from "@/lib/db";
-import { suggestEmail } from "@/lib/emailTypo";
+import { calendarEvents, googleCalendarUrl, icsHref, type CalEvent } from "@/lib/calendar";
 import {
   ADMISSION_YEARS,
   ALT_ID,
@@ -56,7 +56,7 @@ import {
   type TimelineItem,
 } from "@/lib/plan";
 
-type Step = "start" | "input" | "criteria" | "exams" | "plan" | "notify";
+type Step = "start" | "input" | "criteria" | "exams" | "plan" | "notify" | "send";
 type OpenGroup = ExamGroupId | "alt" | null;
 type NotifyState =
   | { status: "idle" }
@@ -72,15 +72,20 @@ type ImageView = {
   inApp: boolean;
 };
 
-const STEP_ORDER: Step[] = ["input", "criteria", "exams", "plan", "notify"];
+const STEP_ORDER: Step[] = ["input", "criteria", "exams", "plan", "notify", "send"];
 const STEP_LABEL: Record<Step, string> = {
   start: "시작",
   input: "정보 입력",
   criteria: "내 기준",
   exams: "인증 방법",
   plan: "내 일정",
-  notify: "알림 등록",
+  notify: "알림 선택",
+  send: "알림 등록",
 };
+
+/** 메일 주소의 @ 뒷부분 선택지. 이 밖의 주소는 "직접 입력"으로 받는다. */
+const MAIL_DOMAINS = ["naver.com", "gmail.com", "gachon.ac.kr", "daum.net", "kakao.com"];
+const CUSTOM_DOMAIN = "custom";
 
 function localToday(): string {
   const d = new Date();
@@ -193,6 +198,8 @@ export default function Wizard() {
   }, [today, termId, schedule, row]);
   // 시험 id → 학생이 직접 고른 회차. 고르지 않은 시험은 가장 빠른 회차로 안내한다.
   const [choices, setChoices] = useState<Choices>({});
+  // 알림에서 뺀 일정 id. 비어 있으면 고른 일정을 모두 알린다.
+  const [muted, setMuted] = useState<string[]>([]);
   const chosenPlans = plans
     .filter((p) => selected.includes(p.exam.id) && p.recommended)
     .map((p) => applyChoice(p, choices[p.exam.id]));
@@ -200,6 +207,24 @@ export default function Wizard() {
   const altProgram = today && termId ? altProgramFor(schedule, termId, today) : undefined;
   const altChosen = altProgram !== undefined && selected.includes(ALT_ID);
   const chosenNames = [...chosenPlans.map((p) => p.exam.name), ...(altChosen ? ["대체프로그램"] : [])];
+
+  // 알림을 받을 일정. 알림 단계에서 체크를 뺀 것은 캘린더와 메일 모두에서 빠진다.
+  const picks: { id: string; name: string }[] = [
+    ...chosenPlans.map((p) => ({ id: p.exam.id, name: p.exam.name })),
+    ...(altChosen ? [{ id: ALT_ID, name: "대체프로그램" }] : []),
+  ];
+  const alertNames = picks.filter((x) => !muted.includes(x.id)).map((x) => x.name);
+  const alertPlans = chosenPlans.filter((p) => !muted.includes(p.exam.id));
+  const altAlert = altChosen && !muted.includes(ALT_ID);
+  const calEvents =
+    today && termId
+      ? calendarEvents({
+          plans: alertPlans,
+          termId,
+          alt: altAlert && altProgram ? altProgram : null,
+          today,
+        })
+      : [];
 
   const canSubmitInput = termId !== null && year !== null && (dept !== null || !hasTable);
 
@@ -246,28 +271,63 @@ export default function Wizard() {
     setSelected([]);
     setChoices({});
     setOpenGroup(null);
-    setEmail("");
+    setMuted([]);
+    setChannels({ calendar: false, mail: false });
+    setEmailId("");
+    setEmailDomain("");
+    setEmailCustom("");
     setNotify({ status: "idle" });
     setStep("start");
     window.scrollTo(0, 0);
   }
 
-  const [email, setEmail] = useState("");
+  // 알림 받는 방법. 캘린더와 메일을 따로 또는 함께 고를 수 있다.
+  const [channels, setChannels] = useState({ calendar: false, mail: false });
+  // 메일 주소는 아이디와 @ 뒷부분을 나눠 받는다. 뒷부분은 목록에서 고르거나 직접 입력한다.
+  const [emailId, setEmailId] = useState("");
+  const [emailDomain, setEmailDomain] = useState("");
+  const [emailCustom, setEmailCustom] = useState("");
+  const mailDomain = emailDomain === CUSTOM_DOMAIN ? emailCustom.trim() : emailDomain;
+  const email = emailId.trim() !== "" && mailDomain !== "" ? `${emailId.trim()}@${mailDomain}` : "";
   const [notify, setNotify] = useState<NotifyState>({ status: "idle" });
   // 휴대폰에서는 파일 내려받기가 막히는 브라우저가 많아, 만든 이미지를 화면에 띄워 저장하게 한다.
   const [imageView, setImageView] = useState<ImageView | null>(null);
   const [imageError, setImageError] = useState(false);
-  const emailFix = suggestEmail(email);
+
+  /** 아이디 칸에 주소 전체를 붙여 넣거나 자동 완성하면 @ 앞뒤로 나눠 담는다. */
+  function typeEmailId(value: string) {
+    const at = value.indexOf("@");
+    if (at < 0) {
+      setEmailId(value);
+      return;
+    }
+    setEmailId(value.slice(0, at));
+    const rest = value.slice(at + 1).trim().toLowerCase();
+    if (!rest.includes(".")) return;
+    if (MAIL_DOMAINS.includes(rest)) setEmailDomain(rest);
+    else {
+      setEmailDomain(CUSTOM_DOMAIN);
+      setEmailCustom(rest);
+    }
+  }
+
+  // 캘린더 버튼을 처음 누른 순간을 한 번만 기록한다 (어느 방법을 쓰는지 보기 위해서다).
+  const calendarLogged = useRef(false);
+  function logCalendar() {
+    if (calendarLogged.current) return;
+    calendarLogged.current = true;
+    logStep("calendar");
+  }
 
   async function subscribe() {
     if (year === null || !termId) return;
     setNotify({ status: "sending" });
     // 일정표에 보이는 회차를 그대로 기록한다. 접수한 뒤에도 같은 회차를 보여 주기 위해서다.
     const rounds: Choices = {};
-    for (const p of chosenPlans) {
+    for (const p of alertPlans) {
       if (!p.rolling && p.recommended) rounds[p.exam.id] = p.recommended.round;
     }
-    if (altChosen && altProgram) rounds[ALT_ID] = altProgram.applyTo;
+    if (altAlert && altProgram) rounds[ALT_ID] = altProgram.applyTo;
     try {
       const res = await fetch("/api/subscribe", {
         method: "POST",
@@ -277,7 +337,7 @@ export default function Wizard() {
           year,
           dept,
           termId,
-          exams: [...chosenPlans.map((p) => p.exam.id), ...(altChosen ? [ALT_ID] : [])],
+          exams: [...alertPlans.map((p) => p.exam.id), ...(altAlert ? [ALT_ID] : [])],
           choices: rounds,
         }),
       });
@@ -296,7 +356,8 @@ export default function Wizard() {
     setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
-  async function saveImage() {
+  /** 일정표 하나를 이미지 한 장으로 만든다. only 는 시험 id 또는 ALT_ID. */
+  async function saveImage(only: string) {
     if (!today || year === null || !termId) return;
     setImageError(false);
     const section = (name: string, note: string, items: TimelineItem[]) => ({
@@ -310,25 +371,25 @@ export default function Wizard() {
         accent: it.accent,
       })),
     });
+    const plan = chosenPlans.find((p) => p.exam.id === only);
+    const one = plan
+      ? section(
+          plan.exam.name,
+          planNote(plan, hasDeadline),
+          timelineItems(plan, termId, row ? criterionFor(row, plan.exam) : null),
+        )
+      : only === ALT_ID && altChosen && altProgram
+        ? section("대체프로그램", ALT_NOTE, altTimelineItems(altProgram))
+        : null;
+    if (!one) return;
     const img = await makeScheduleImage({
       subtitle: `${year}학번${dept ? ` · ${dept}` : ""} · ${label}`,
-      sections: [
-        ...chosenPlans.map((p) =>
-          section(
-            p.exam.name,
-            planNote(p, hasDeadline),
-            timelineItems(p, termId, row ? criterionFor(row, p.exam) : null),
-          ),
-        ),
-        ...(altChosen && altProgram
-          ? [section("대체프로그램", ALT_NOTE, altTimelineItems(altProgram))]
-          : []),
-      ],
+      sections: [one],
       footer: [
         `${formatDateLong(today)}에 만든 일정입니다. 기준 점수와 시험 일정은 실제와 다를 수 있습니다.`,
         "기준과 마감은 반드시 학교·학과 공지에서 직접 확인하세요.",
       ],
-      fileName: `졸업영어내비_내일정_${today}.png`,
+      fileName: `졸업영어내비_${one.name.replace(/\s+/g, "")}_${today}.png`,
     });
     if (!img) {
       setImageError(true);
@@ -388,9 +449,9 @@ export default function Wizard() {
                 인증을 놓치지 않게
               </h1>
               <p className="mt-2.5 text-[15px] leading-relaxed text-slate-600">
-                졸업 시기·학번·학과만 넣으면
+                졸업 시기·학번·학과를 입력하면
                 <br />
-                내 기준 점수와 인증 일정을 알려드립니다.
+                기준 점수와 인증 일정을 안내합니다.
               </p>
             </div>
             <ul
@@ -459,12 +520,16 @@ export default function Wizard() {
             <Field label="학과(전공)">
               {year === null && (
                 <p className="text-sm text-slate-500">
-                  학번을 먼저 선택해 주세요. 학번마다 학과 이름과 기준이 다릅니다.
+                  학번을 먼저 선택해 주세요.
+                  <br />
+                  학번마다 학과 이름과 기준이 다릅니다.
                 </p>
               )}
               {year !== null && !hasTable && (
                 <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                  {year}학번 기준표는 아직 확보하지 못했습니다. 일정만 먼저 확인할 수 있습니다.
+                  {year}학번 기준표는 아직 확보하지 못했습니다.
+                  <br />
+                  일정만 먼저 확인할 수 있습니다.
                 </p>
               )}
               {hasTable && (
@@ -483,7 +548,9 @@ export default function Wizard() {
                     ))}
                     {filteredDepts.length === 0 && (
                       <p className="text-sm text-slate-500">
-                        {year}학번 기준표에 없는 이름입니다. 다른 이름으로 검색해 보세요.
+                        {year}학번 기준표에 없는 이름입니다.
+                        <br />
+                        다른 이름으로 검색해 주세요.
                       </p>
                     )}
                   </div>
@@ -506,9 +573,11 @@ export default function Wizard() {
 
             {!hasDeadline && (
               <div className="rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3.5 text-sm leading-relaxed text-blue-900">
-                <p className="font-bold">미리 인증해 두면 졸업까지 유지됩니다</p>
+                <p className="font-bold">미리 인증하면 졸업 시까지 유지됩니다</p>
                 <p className="mt-1">
-                  성적은 응시일부터 2년 안에 인증 신청해야 합니다. 성적이 나오면 바로 신청하세요.
+                  성적은 응시일부터 2년 안에 인증 신청해야 합니다.
+                  <br />
+                  성적이 발표되면 바로 신청하세요.
                 </p>
               </div>
             )}
@@ -538,7 +607,10 @@ export default function Wizard() {
               <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5">
                 <p className="font-semibold text-amber-900">확인 필요</p>
                 <p className="mt-1 text-sm leading-relaxed text-amber-900">
-                  {criteria.status === "unknown" ? criteria.reason : ""} 추측한 값은 안내하지 않습니다.
+                  {criteria.status === "unknown" ? criteria.reason : ""}
+                  <br />
+                  추측한 값은 안내하지 않습니다.
+                  <br />
                   학교 홈페이지의 학번별 기준표나 학과 사무실에서 본인 기준을 확인해 주세요.
                 </p>
                 <OutLink href={CRITERIA_SOURCE.url} className="mt-1" />
@@ -558,8 +630,9 @@ export default function Wizard() {
                 />
                 <Row label="인증 기한" value={formatDate(certifyBy)} />
                 <p className="mt-1 pb-1.5 text-xs leading-relaxed text-slate-500">
-                  인증은 {formatDate(certifyBy)}까지 끝나야 하고, 처리에 며칠이 걸려 {PROCESSING_DAYS}일 전
-                  신청을 권장합니다.
+                  인증은 {formatDate(certifyBy)}까지 완료해야 합니다.
+                  <br />
+                  처리 기간을 고려해 {PROCESSING_DAYS}일 전 신청을 권장합니다.
                 </p>
               </div>
             )}
@@ -588,8 +661,8 @@ export default function Wizard() {
               title="인증 방법을 선택해 주세요"
               sub={
                 hasDeadline
-                  ? `인증 신청 권장일 ${formatDate(applyBy)} 전에 성적이 나오는 회차 기준입니다. 여러 개를 선택할 수 있습니다.`
-                  : "지금 신청할 수 있는 회차 기준입니다. 여러 개를 선택할 수 있습니다."
+                  ? `인증 신청 권장일 ${formatDate(applyBy)} 전에 성적이 발표되는 회차 기준입니다.\n여러 개를 선택할 수 있습니다.`
+                  : "현재 신청할 수 있는 회차 기준입니다.\n여러 개를 선택할 수 있습니다."
               }
             />
 
@@ -619,7 +692,7 @@ export default function Wizard() {
                       {pickable.map((p) => {
                         const on = selected.includes(p.exam.id);
                         const rec = p.recommended;
-                        // 접수 마감이 일주일 안이면 빨갛게 보여 준다.
+                        // 접수 마감이 7일 이하로 남으면 빨갛게 보여 준다.
                         const soon = rec !== null && diffDays(today, rec.registrationDeadline) <= 7;
                         return (
                           <button
@@ -627,10 +700,12 @@ export default function Wizard() {
                             type="button"
                             aria-pressed={on}
                             onClick={() => toggle(p.exam.id)}
-                            className={`rounded-xl border px-3.5 py-3 text-left transition ${
+                            className={`flex items-start gap-3 rounded-xl border px-3.5 py-3 text-left transition ${
                               on ? "border-blue-600 bg-blue-50" : "border-slate-200 bg-white"
                             }`}
                           >
+                            <CheckMark on={on} />
+                            <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-2">
                               <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
                                 <span className="whitespace-nowrap font-bold text-slate-900">
@@ -662,10 +737,10 @@ export default function Wizard() {
                                   )
                                 ) : (
                                   <>
-                                    시험 {formatDate(rec.testDate)} ·{" "}
                                     <span className={soon ? "font-semibold text-red-600" : ""}>
                                       {word} 마감 {formatDate(rec.registrationDeadline)}
-                                    </span>
+                                    </span>{" "}
+                                    · 시험 {formatDate(rec.testDate)}
                                   </>
                                 )}
                                 {p.exam.fee ? ` · ${p.exam.fee}` : ""}
@@ -676,17 +751,18 @@ export default function Wizard() {
                                 2026년 1월 점수 체계 변경 · 국제어학원 확인 필요
                               </p>
                             )}
+                            </div>
                           </button>
                         );
                       })}
                       {pickable.length === 0 && rest.length === 0 && (
                         <p className="px-1 py-2 text-sm text-slate-500">
-                          지금 안내할 수 있는 일정이 없습니다.
+                          현재 안내할 수 있는 일정이 없습니다.
                         </p>
                       )}
                       {rest.length > 0 && (
                         <div className="mt-1">
-                          <p className="px-1 text-xs font-semibold text-slate-500">지금은 선택할 수 없는 시험</p>
+                          <p className="px-1 text-xs font-semibold text-slate-500">현재 선택할 수 없는 시험</p>
                           <div className="mt-1.5 divide-y divide-slate-200 rounded-xl bg-slate-50 px-3.5 text-sm">
                             {rest.map((p) => (
                               <div
@@ -738,21 +814,25 @@ export default function Wizard() {
                       type="button"
                       aria-pressed={altChosen}
                       onClick={() => toggle(ALT_ID)}
-                      className={`rounded-xl border px-3.5 py-3 text-left transition ${
+                      className={`flex items-start gap-3 rounded-xl border px-3.5 py-3 text-left transition ${
                         altChosen ? "border-blue-600 bg-blue-50" : "border-slate-200 bg-white"
                       }`}
                     >
-                      <span className="block font-bold text-slate-900">{altProgram.title}</span>
-                      <span className="mt-1 block text-[13px] text-slate-600">
-                        접수 {formatDate(altProgram.applyTo)}까지 · 수업 {formatDate(altProgram.classFrom)}
-                        ~{formatDate(altProgram.classTo)}
+                      <CheckMark on={altChosen} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-bold text-slate-900">{altProgram.title}</span>
+                        <span className="mt-1 block text-[13px] text-slate-600">
+                          접수 {formatDate(altProgram.applyTo)}까지 · 수업{" "}
+                          {formatDate(altProgram.classFrom)}~{formatDate(altProgram.classTo)}
+                        </span>
                       </span>
                     </button>
                   ) : (
                     <p className="rounded-xl bg-amber-50 px-4 py-3 text-amber-900">
                       {hasDeadline
                         ? `${label}에 맞는 일정은 아직 공지되지 않았습니다.`
-                        : "지금 접수할 수 있는 과정이 없습니다."}{" "}
+                        : "현재 접수할 수 있는 과정이 없습니다."}
+                      <br />
                       {ALT_PROGRAM_COMMON.frequency} 열립니다.
                     </p>
                   )}
@@ -791,7 +871,7 @@ export default function Wizard() {
               sub={
                 hasDeadline
                   ? `${label} 인증 기한에서 거꾸로 계산했습니다.`
-                  : "지금 신청할 수 있는 가장 가까운 일정입니다. 미리 인증해 두면 졸업까지 유지됩니다."
+                  : "현재 신청할 수 있는 가장 가까운 일정입니다.\n미리 인증하면 졸업 시까지 유지됩니다."
               }
             />
             {chosenPlans.map((p) => (
@@ -802,25 +882,24 @@ export default function Wizard() {
                 note={planNote(p, hasDeadline)}
                 items={timelineItems(p, termId, row ? criterionFor(row, p.exam) : null)}
                 onPick={(round) => setChoices((prev) => ({ ...prev, [p.exam.id]: round }))}
+                onSave={() => saveImage(p.exam.id)}
               />
             ))}
-            {altChosen && altProgram && <AltTimeline program={altProgram} today={today} />}
+            {altChosen && altProgram && (
+              <AltTimeline program={altProgram} today={today} onSave={() => saveImage(ALT_ID)} />
+            )}
             {chosenNames.length === 0 && (
               <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                고른 인증 방법의 일정을 지금은 안내할 수 없습니다. 이전 화면에서 다시 선택해 주세요.
+                선택한 인증 방법의 일정을 현재 안내할 수 없습니다.
+                <br />
+                이전 화면에서 다시 선택해 주세요.
               </p>
             )}
-            <button
-              type="button"
-              onClick={saveImage}
-              disabled={chosenNames.length === 0}
-              className="w-full rounded-xl border-2 border-blue-700 px-4 py-3.5 text-base font-bold text-blue-800 disabled:border-slate-300 disabled:text-slate-400"
-            >
-              이미지로 저장
-            </button>
             {imageError && (
               <p className="text-sm text-red-700">
-                이미지를 만들지 못했습니다. 화면을 캡처해 저장해 주세요.
+                이미지를 만들지 못했습니다.
+                <br />
+                화면을 캡처해 저장해 주세요.
               </p>
             )}
             <Notice />
@@ -834,88 +913,183 @@ export default function Wizard() {
         )}
 
         {step === "notify" && (
-          <section className="flex flex-col gap-5">
-            <Title
-              title="마감 전에 알려드립니다"
-              sub={
-                hasDeadline
-                  ? "접수 마감과 인증 신청 권장일의 14일 전, 3일 전, 당일에 메일을 보냅니다."
-                  : "접수 마감 14일 전, 3일 전, 당일에 메일을 보냅니다. 성적 발표일에도 한 번 알려드립니다."
+          <section className="flex flex-col gap-7">
+            <Title title="마감 알림 받기" sub="알림 받을 일정과 방법을 선택해 주세요." />
+
+            {picks.length > 1 ? (
+              <Field label="알림 받을 일정">
+                <div className="flex flex-col gap-2">
+                  {picks.map((x) => {
+                    const on = !muted.includes(x.id);
+                    return (
+                      <PickRow
+                        key={x.id}
+                        on={on}
+                        title={x.name}
+                        onClick={() =>
+                          setMuted((prev) => (on ? [...prev, x.id] : prev.filter((id) => id !== x.id)))
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              </Field>
+            ) : (
+              <p className="text-sm text-slate-600">
+                알림 받을 일정:{" "}
+                <span className="font-semibold text-slate-900">{chosenNames.join(", ")}</span>
+              </p>
+            )}
+
+            <Field label="알림 받는 방법 (중복 선택 가능)">
+              <div className="flex flex-col gap-2">
+                <PickRow
+                  on={channels.calendar}
+                  title="캘린더에 저장"
+                  body="마감 날짜를 내 캘린더에 추가합니다."
+                  onClick={() => setChannels((c) => ({ ...c, calendar: !c.calendar }))}
+                />
+                <PickRow
+                  on={channels.mail}
+                  title="메일로 받기"
+                  body="마감 7일 전, 3일 전, 당일에 메일을 받습니다."
+                  onClick={() => setChannels((c) => ({ ...c, mail: !c.mail }))}
+                />
+              </div>
+            </Field>
+
+            <NavButtons
+              onBack={() => setStep("plan")}
+              onNext={() => setStep("send")}
+              nextLabel={
+                alertNames.length === 0
+                  ? "일정을 선택해 주세요"
+                  : !channels.calendar && !channels.mail
+                    ? "방법을 선택해 주세요"
+                    : "다음"
               }
+              nextDisabled={alertNames.length === 0 || (!channels.calendar && !channels.mail)}
             />
-            {notify.status === "done" ? (
-              <div className="rounded-2xl border border-emerald-300 bg-emerald-50 p-5 text-sm leading-relaxed text-emerald-900">
-                <p className="text-base font-bold">알림을 등록했습니다.</p>
-                {notify.link ? (
-                  <>
-                    <p className="mt-1">
-                      아직 메일 발송을 설정하기 전이라, 내 일정 링크를 여기에 바로 표시합니다.
-                    </p>
-                    <a
-                      href={notify.link}
-                      className="mt-3 block rounded-xl bg-emerald-700 px-4 py-3 text-center text-base font-bold text-white"
-                    >
-                      내 일정 열기
-                    </a>
-                  </>
+          </section>
+        )}
+
+        {step === "send" && today && (
+          <section className="flex flex-col gap-5">
+            <Title title="알림 등록" sub={`알림 받을 일정: ${alertNames.join(", ")}`} />
+
+            {channels.calendar && (
+              <CalendarBox
+                events={calEvents}
+                today={today}
+                backQuery={
+                  year !== null && termId
+                    ? pickedToQuery({ year, dept, termId, selected, choices })
+                    : ""
+                }
+                onUse={logCalendar}
+                onOpenOutside={openOutside}
+              />
+            )}
+
+            {channels.mail && (
+              <div className="rounded-2xl border border-slate-200 p-4">
+                <h3 className="text-base font-bold text-slate-900">메일로 받기</h3>
+                <p className="mt-1 text-sm leading-relaxed text-slate-600">
+                  {hasDeadline
+                    ? "접수 마감과 인증 신청 권장일의 7일 전, 3일 전, 당일에 메일을 보냅니다."
+                    : "접수 마감 7일 전, 3일 전, 당일과 성적 발표일에 메일을 보냅니다."}
+                </p>
+                {notify.status === "done" ? (
+                  <div className="mt-3 rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-sm leading-relaxed text-emerald-900">
+                    <p className="text-base font-bold">알림을 등록했습니다.</p>
+                    {notify.link ? (
+                      <>
+                        <p className="mt-1">메일 발송 설정 전이므로 내 일정 링크를 화면에 표시합니다.</p>
+                        <a
+                          href={notify.link}
+                          className="mt-3 block rounded-xl bg-emerald-700 px-4 py-3 text-center text-base font-bold text-white"
+                        >
+                          내 일정 열기
+                        </a>
+                      </>
+                    ) : (
+                      <p className="mt-1">
+                        <span className="font-semibold">{email}</span> 주소로 내 일정 링크를 보냈습니다.
+                        <br />
+                        메일이 보이지 않으면 스팸함을 확인해 주세요.
+                      </p>
+                    )}
+                  </div>
                 ) : (
-                  <p className="mt-1">
-                    <span className="font-semibold">{email.trim()}</span> 주소로 내 일정 링크를 보냈습니다.
-                    메일이 안 보이면 스팸함도 확인해 주세요.
-                  </p>
+                  <>
+                    <div className="mt-3 flex items-center gap-2">
+                      <input
+                        type="text"
+                        inputMode="email"
+                        autoComplete="email"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        value={emailId}
+                        onChange={(e) => typeEmailId(e.target.value)}
+                        placeholder="아이디"
+                        aria-label="이메일 아이디"
+                        className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-3 text-base"
+                      />
+                      <span className="text-slate-500">@</span>
+                      <select
+                        value={emailDomain}
+                        onChange={(e) => setEmailDomain(e.target.value)}
+                        aria-label="이메일 주소 뒷부분"
+                        className={`min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-2 py-3 text-base ${
+                          emailDomain === "" ? "text-slate-400" : "text-slate-900"
+                        }`}
+                      >
+                        <option value="">선택</option>
+                        {MAIL_DOMAINS.map((d) => (
+                          <option key={d} value={d}>
+                            {d}
+                          </option>
+                        ))}
+                        <option value={CUSTOM_DOMAIN}>직접 입력</option>
+                      </select>
+                    </div>
+                    {emailDomain === CUSTOM_DOMAIN && (
+                      <input
+                        type="text"
+                        inputMode="url"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        value={emailCustom}
+                        onChange={(e) => setEmailCustom(e.target.value.replace(/^@/, ""))}
+                        placeholder="example.com"
+                        aria-label="이메일 주소 뒷부분 직접 입력"
+                        className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-3 text-base"
+                      />
+                    )}
+                    <p className="mt-2 text-xs leading-relaxed text-slate-500">
+                      메일의 링크에서 내 일정을 다시 열고 완료한 단계를 표시할 수 있습니다.
+                      <br />
+                      이메일은 알림 발송에만 사용하며, 언제든지 해제할 수 있습니다.
+                    </p>
+                    {notify.status === "error" && (
+                      <p className="mt-2 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">
+                        {notify.message}
+                      </p>
+                    )}
+                    <div className="mt-3">
+                      <PrimaryButton
+                        onClick={subscribe}
+                        disabled={notify.status === "sending" || email === ""}
+                      >
+                        {notify.status === "sending" ? "등록하는 중…" : "메일 알림 등록"}
+                      </PrimaryButton>
+                    </div>
+                  </>
                 )}
               </div>
-            ) : (
-              <>
-                <input
-                  type="email"
-                  inputMode="email"
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="이메일 주소"
-                  aria-label="이메일 주소"
-                  className="w-full rounded-xl border border-slate-300 px-4 py-3 text-base"
-                />
-                {emailFix && (
-                  <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                    입력한 주소를 다시 확인해 주세요.
-                    <br />
-                    <button
-                      type="button"
-                      onClick={() => setEmail(emailFix)}
-                      className="font-bold underline underline-offset-2"
-                    >
-                      {emailFix}
-                    </button>
-                    <br />
-                    위 주소가 맞다면 눌러서 수정할 수 있습니다.
-                  </p>
-                )}
-                <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-slate-600">
-                  <li>알림 받을 일정: {chosenNames.join(", ")}</li>
-                  <li>메일로 받은 링크로 내 일정을 다시 열고, 끝낸 단계를 체크할 수 있습니다.</li>
-                  <li>이메일은 알림을 보내는 데만 쓰고, 언제든 끌 수 있습니다.</li>
-                </ul>
-                {notify.status === "error" && (
-                  <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">{notify.message}</p>
-                )}
-                <PrimaryButton
-                  onClick={subscribe}
-                  disabled={notify.status === "sending" || email.trim() === ""}
-                >
-                  {notify.status === "sending" ? "등록하는 중…" : "알림 받기"}
-                </PrimaryButton>
-              </>
             )}
-            <NavButtons onBack={() => setStep("plan")} />
-            <button
-              type="button"
-              onClick={restart}
-              className="w-full rounded-xl border border-slate-300 px-4 py-3.5 text-base font-semibold text-slate-700"
-            >
-              처음으로 돌아가기
-            </button>
+
+            <NavButtons onBack={() => setStep("notify")} onRestart={restart} />
           </section>
         )}
       </main>
@@ -946,7 +1120,7 @@ export default function Wizard() {
                   )}
                   {imageView.inApp && !imageView.canShare && (
                     <span className="block font-normal text-slate-600">
-                      저장이 안 되면 메뉴에서 &lsquo;다른 브라우저로 열기&rsquo;를 선택해 주세요.
+                      저장되지 않으면 메뉴에서 &lsquo;다른 브라우저로 열기&rsquo;를 선택해 주세요.
                     </span>
                   )}
                 </>
@@ -1083,6 +1257,155 @@ function OutLink({
   );
 }
 
+/** 고를 수 있는 카드의 체크 표시. 고르면 파란 바탕에 흰 체크가 된다. */
+function CheckMark({ on }: { on: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
+        on ? "border-blue-600 bg-blue-600" : "border-slate-300 bg-white"
+      }`}
+    >
+      {on && (
+        <svg
+          viewBox="0 0 20 20"
+          className="h-3.5 w-3.5"
+          fill="none"
+          stroke="#fff"
+          strokeWidth="3"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M5 10.5l3.5 3.5L15 7" />
+        </svg>
+      )}
+    </span>
+  );
+}
+
+/** 체크해서 고르는 한 줄 (알림 받을 일정, 알림 받는 방법) */
+function PickRow({
+  on,
+  title,
+  body,
+  onClick,
+}: {
+  on: boolean;
+  title: string;
+  body?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={`flex items-start gap-3 rounded-xl border px-3.5 py-3 text-left transition ${
+        on ? "border-blue-600 bg-blue-50" : "border-slate-200 bg-white"
+      }`}
+    >
+      <CheckMark on={on} />
+      <span className="min-w-0 flex-1">
+        <span className="block font-bold text-slate-900">{title}</span>
+        {body && <span className="mt-0.5 block text-[13px] text-slate-600">{body}</span>}
+      </span>
+    </button>
+  );
+}
+
+/** 캘린더에 저장: 날짜마다 구글 캘린더 버튼이 있고, 아래에 한 번에 받는 파일이 있다. */
+function CalendarBox({
+  events,
+  today,
+  backQuery,
+  onUse,
+  onOpenOutside,
+}: {
+  events: CalEvent[];
+  today: string;
+  /** 같은 일정을 다시 여는 주소의 물음표 뒷부분 */
+  backQuery: string;
+  /** 버튼을 누를 때 (사용 기록용) */
+  onUse: () => void;
+  onOpenOutside: () => void;
+}) {
+  // 누른 버튼에 체크를 붙여, 어디까지 추가했는지 알 수 있게 한다.
+  const [opened, setOpened] = useState<string[]>([]);
+  const backUrl = backQuery ? `${window.location.origin}/?${backQuery}` : "";
+  return (
+    <div className="rounded-2xl border border-slate-200 p-4">
+      <h3 className="text-base font-bold text-slate-900">캘린더에 저장</h3>
+      {events.length === 0 ? (
+        <p className="mt-1 text-sm leading-relaxed text-slate-600">
+          캘린더에 추가할 날짜가 없습니다.
+          <br />
+          수시 응시는 정해진 마감 날짜가 없습니다.
+        </p>
+      ) : (
+        <>
+          <p className="mt-1 text-sm leading-relaxed text-slate-600">
+            버튼을 누르면 내용이 입력된 구글 캘린더가 열립니다.
+            <br />
+            저장을 누르면 일정이 추가됩니다.
+          </p>
+          <ul className="mt-2 divide-y divide-slate-200">
+            {events.map((ev) => {
+              const key = `${ev.title}:${ev.date}`;
+              const done = opened.includes(key);
+              return (
+                <li key={key} className="flex items-center justify-between gap-3 py-2.5">
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold text-slate-900">{ev.title}</span>
+                    <span className="block text-xs text-slate-500">
+                      {showDate(today, ev.date)} 오전 9시
+                    </span>
+                  </span>
+                  <a
+                    href={googleCalendarUrl(ev, backUrl)}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={() => {
+                      setOpened((prev) => (prev.includes(key) ? prev : [...prev, key]));
+                      onUse();
+                    }}
+                    className={`shrink-0 rounded-lg border px-3 py-2 text-sm font-semibold ${
+                      done ? "border-slate-300 text-slate-500" : "border-blue-700 text-blue-800"
+                    }`}
+                  >
+                    {done ? "✓ " : ""}구글 캘린더
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
+          <a
+            href={icsHref(events, backQuery)}
+            onClick={onUse}
+            className="mt-2 block rounded-xl border border-slate-300 px-4 py-3 text-center text-sm font-semibold text-slate-700"
+          >
+            캘린더 파일로 한 번에 받기
+          </a>
+          <p className="mt-1.5 text-xs text-slate-500">
+            아이폰·삼성 캘린더용 · 3일 전과 당일 알림 포함
+          </p>
+          {isKakaoTalk() && (
+            <p className="mt-3 rounded-xl bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900">
+              카카오톡 안에서는 캘린더가 열리지 않을 수 있습니다.
+              <button
+                type="button"
+                onClick={onOpenOutside}
+                className="mt-1 block font-bold underline underline-offset-2"
+              >
+                다른 브라우저로 열기
+              </button>
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function GroupHeader({
   title,
   summary,
@@ -1183,6 +1506,7 @@ export function Timeline({
   note,
   items,
   onPick,
+  onSave,
 }: {
   plan: ExamPlan;
   today: string;
@@ -1190,13 +1514,18 @@ export function Timeline({
   items: TimelineItem[];
   /** 주면 "회차 바꾸기"가 나온다. 고른 회차 이름을 받는다. */
   onPick?: (round: string) => void;
+  /** 주면 이 일정표만 이미지로 저장하는 버튼이 나온다. */
+  onSave?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const mock = plan.exam.group === "mock";
   const canPick = onPick !== undefined && !plan.rolling && plan.feasible.length > 1;
   return (
     <div className="rounded-2xl border border-slate-200 p-5">
-      <h3 className="text-lg font-bold text-slate-900">{plan.exam.name}</h3>
+      <div className="flex items-start justify-between gap-2">
+        <h3 className="text-lg font-bold text-slate-900">{plan.exam.name}</h3>
+        {onSave && <SaveImageButton onClick={onSave} />}
+      </div>
       <p className="mt-1 text-sm text-slate-600">{note}</p>
       {canPick && (
         <div className="mt-3">
@@ -1262,11 +1591,35 @@ export function Timeline({
   );
 }
 
+function SaveImageButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="shrink-0 rounded-lg border border-blue-700 px-2.5 py-1.5 text-xs font-bold text-blue-800"
+    >
+      이미지로 저장
+    </button>
+  );
+}
+
 /** 대체프로그램 일정표 */
-export function AltTimeline({ program, today }: { program: AltProgram; today: string }) {
+export function AltTimeline({
+  program,
+  today,
+  onSave,
+}: {
+  program: AltProgram;
+  today: string;
+  /** 주면 이 일정표만 이미지로 저장하는 버튼이 나온다. */
+  onSave?: () => void;
+}) {
   return (
     <div className="rounded-2xl border border-slate-200 p-5">
-      <h3 className="text-lg font-bold text-slate-900">대체프로그램</h3>
+      <div className="flex items-start justify-between gap-2">
+        <h3 className="text-lg font-bold text-slate-900">대체프로그램</h3>
+        {onSave && <SaveImageButton onClick={onSave} />}
+      </div>
       <p className="mt-1 text-sm text-slate-600">{ALT_NOTE}</p>
       <TimelineList items={altTimelineItems(program)} today={today} />
     </div>
@@ -1391,11 +1744,14 @@ function NavButtons({
   onNext,
   nextLabel,
   nextDisabled,
+  onRestart,
 }: {
   onBack: () => void;
   onNext?: () => void;
   nextLabel?: string;
   nextDisabled?: boolean;
+  /** 주면 "이전" 옆에 "처음으로 돌아가기"가 나온다 (마지막 단계). */
+  onRestart?: () => void;
 }) {
   return (
     <div className="flex gap-3">
@@ -1412,6 +1768,15 @@ function NavButtons({
             {nextLabel}
           </PrimaryButton>
         </div>
+      )}
+      {onRestart && (
+        <button
+          type="button"
+          onClick={onRestart}
+          className="flex-1 rounded-xl border border-slate-300 px-4 py-3.5 text-base font-semibold text-slate-700"
+        >
+          처음으로 돌아가기
+        </button>
       )}
     </div>
   );

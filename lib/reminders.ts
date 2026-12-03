@@ -11,7 +11,7 @@ import {
 } from "@/lib/subscribers";
 
 /** 마감 며칠 전에 알릴지 */
-const REMIND_DAYS = [14, 3, 0];
+const REMIND_DAYS = [7, 3, 0];
 
 export type Reminder = {
   kind: "register" | "apply";
@@ -73,7 +73,7 @@ export function dueReminders(sub: Subscriber, schedule: ScheduleData, today: str
     });
   }
 
-  // 대체프로그램: 접수 마감 14일·3일 전과 당일, 그리고 수업 시작 전날
+  // 대체프로그램: 접수 마감 7일·3일 전과 당일, 그리고 수업 시작 전날
   if (sub.exams.includes(ALT_ID)) {
     const done = sub.progress?.[ALT_ID] ?? {};
     const program = altProgramFor(schedule, sub.term_id, today, done.round);
@@ -136,7 +136,7 @@ export async function sendDailyReminders(
         "",
         ...fresh.map((r) => `· ${r.line}`),
         "",
-        "이미 끝낸 단계는 내 일정에서 체크하면 더 이상 알리지 않습니다.",
+        "완료한 단계를 내 일정에서 체크하면 더 이상 알리지 않습니다.",
       ],
       button: { label: "내 일정 열기", url: `${baseUrl}/me/${sub.token}` },
     });
