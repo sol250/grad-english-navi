@@ -198,7 +198,7 @@ const BASE_EXAMS: Exam[] = [
   },
 ];
 
-const DB_SOURCE = "AI가 공지에서 읽고 운영자가 확인한 일정";
+const DB_SOURCE = "공식 공지 기준 · AI 수집 후 운영자 확인";
 
 /**
  * 기본값 위에 DB의 승인된 일정을 덮어쓴다. DB에 그 시험의 일정이 있으면 DB 값을,

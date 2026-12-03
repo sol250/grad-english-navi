@@ -441,8 +441,8 @@ export default function Wizard() {
               title="인증 방법을 선택해 주세요"
               sub={
                 hasDeadline
-                  ? `인증 신청 권장일 ${formatDate(applyBy)} 전에 성적이 나오는 회차만 셌습니다.\n묶음을 눌러 펼칠 수 있으며, 여러 개를 선택할 수 있습니다.`
-                  : "지금 신청할 수 있는 회차를 안내합니다.\n묶음을 눌러 펼칠 수 있으며, 여러 개를 선택할 수 있습니다."
+                  ? `인증 신청 권장일 ${formatDate(applyBy)} 전에 성적이 나오는 회차 기준입니다. 여러 개를 선택할 수 있습니다.`
+                  : "지금 신청할 수 있는 회차 기준입니다. 여러 개를 선택할 수 있습니다."
               }
             />
 
@@ -450,78 +450,53 @@ export default function Wizard() {
               const groupPlans = plans.filter((p) => p.exam.group === g.id);
               const picked = groupPlans.filter((p) => selected.includes(p.exam.id)).length;
               const open = openGroup === g.id;
+              // 고를 수 있는 시험을 위에, 지금 못 고르는 시험은 아래에 작게 모은다.
+              const pickable = groupPlans.filter((p) => !p.noSchedule && p.feasible.length > 0);
+              const rest = groupPlans.filter((p) => p.noSchedule || p.feasible.length === 0);
+              const sources = [
+                ...new Set(pickable.map((p) => p.exam.scheduleSource).filter((x): x is string => !!x)),
+              ];
               return (
                 <div key={g.id} className="rounded-2xl border border-slate-200">
                   <GroupHeader
                     title={g.title}
                     summary={g.summary}
-                    names={groupPlans.map((p) => p.exam.name).join(" · ")}
+                    names={open ? "" : groupPlans.map((p) => p.exam.name).join(" · ")}
                     picked={picked}
                     open={open}
                     onClick={() => setOpenGroup(open ? null : g.id)}
                   />
                   {open && (
-                    <div className="flex flex-col gap-3 border-t border-slate-200 p-4">
-                      {groupPlans.map((p) => {
-                        const ok = p.feasible.length > 0;
+                    <div className="flex flex-col gap-2.5 border-t border-slate-200 p-3">
+                      {pickable.map((p) => {
                         const on = selected.includes(p.exam.id);
-                        if (p.noSchedule) {
-                          return (
-                            <div
-                              key={p.exam.id}
-                              className="rounded-xl border border-slate-200 bg-slate-50 p-4"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-bold text-slate-900">{p.exam.name}</span>
-                                <span className="shrink-0 rounded-full bg-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600">
-                                  일정 준비 중
-                                </span>
-                              </div>
-                              {row && (
-                                <p className="mt-2 text-sm font-semibold text-blue-800">
-                                  내 기준: {criterionFor(row, p.exam)}
-                                </p>
-                              )}
-                              <a
-                                href={p.exam.siteUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="mt-1 block text-xs text-blue-700 underline underline-offset-2"
-                              >
-                                시험 일정은 {p.exam.siteName}에서 확인하세요
-                              </a>
-                            </div>
-                          );
-                        }
                         return (
                           <button
                             key={p.exam.id}
                             type="button"
-                            disabled={!ok}
                             aria-pressed={on}
                             onClick={() => toggleExam(p.exam.id)}
-                            className={`rounded-xl border p-4 text-left transition ${
-                              on
-                                ? "border-blue-600 bg-blue-50"
-                                : ok
-                                  ? "border-slate-200 bg-white"
-                                  : "border-slate-200 bg-slate-50 opacity-60"
+                            className={`rounded-xl border px-3.5 py-3 text-left transition ${
+                              on ? "border-blue-600 bg-blue-50" : "border-slate-200 bg-white"
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="font-bold text-slate-900">{p.exam.name}</span>
-                              <span
-                                className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
-                                  ok
-                                    ? "bg-emerald-100 text-emerald-800"
-                                    : "bg-slate-200 text-slate-600"
-                                }`}
-                              >
+                              <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                                <span className="whitespace-nowrap font-bold text-slate-900">
+                                  {p.exam.name}
+                                </span>
+                                {row && (
+                                  <span className="whitespace-nowrap text-sm font-semibold text-blue-800">
+                                    {criterionFor(row, p.exam)}
+                                  </span>
+                                )}
+                              </span>
+                              <span className="shrink-0 rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800">
                                 {planBadge(p, hasDeadline)}
                               </span>
                             </div>
                             {p.recommended && (
-                              <p className="mt-2 text-sm text-slate-600">
+                              <p className="mt-1 text-[13px] text-slate-600">
                                 {p.rolling ? (
                                   p.last ? (
                                     <>늦어도 {formatDate(p.last.testDate)}까지 응시</>
@@ -530,16 +505,12 @@ export default function Wizard() {
                                   )
                                 ) : (
                                   <>
-                                    가장 빠른 시험일 {formatDate(p.recommended.testDate)} ·{" "}
+                                    시험 {formatDate(p.recommended.testDate)} ·{" "}
                                     {g.id === "mock" ? "신청" : "접수"} 마감{" "}
                                     {formatDate(p.recommended.registrationDeadline)}
                                   </>
                                 )}
-                              </p>
-                            )}
-                            {row && (
-                              <p className="mt-1 text-sm font-semibold text-blue-800">
-                                내 기준: {criterionFor(row, p.exam)}
+                                {p.exam.fee ? ` · ${p.exam.fee}` : ""}
                               </p>
                             )}
                             {p.exam.id === "toefl" && (
@@ -548,13 +519,48 @@ export default function Wizard() {
                                 국제어학원에 확인하세요.
                               </p>
                             )}
-                            <p className="mt-1 text-xs text-slate-500">
-                              {p.exam.fee ? `응시료 ${p.exam.fee} · ` : ""}
-                              {p.exam.scheduleSource}
-                            </p>
                           </button>
                         );
                       })}
+                      {rest.length > 0 && (
+                        <div className="mt-1">
+                          <p className="px-1 text-xs font-semibold text-slate-500">지금은 선택할 수 없는 시험</p>
+                          <div className="mt-1.5 divide-y divide-slate-200 rounded-xl bg-slate-50 px-3.5 text-sm">
+                            {rest.map((p) => (
+                              <div
+                                key={p.exam.id}
+                                className="flex items-center justify-between gap-2 py-2.5"
+                              >
+                                <span className="min-w-0 text-slate-500">
+                                  <span className="font-semibold">{p.exam.name}</span>
+                                  {row && (
+                                    <span className="ml-2 whitespace-nowrap text-xs">
+                                      {criterionFor(row, p.exam)}
+                                    </span>
+                                  )}
+                                </span>
+                                {p.noSchedule ? (
+                                  <a
+                                    href={p.exam.siteUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="shrink-0 text-xs text-blue-700 underline underline-offset-2"
+                                  >
+                                    일정 준비 중 · 사이트 확인
+                                  </a>
+                                ) : (
+                                  <span className="shrink-0 text-xs text-slate-500">
+                                    {planBadge(p, hasDeadline)}
+                                  </span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {sources.length > 0 && (
+                        <p className="px-1 text-xs text-slate-400">{sources.join(" / ")}</p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -809,7 +815,7 @@ function GroupHeader({
           )}
         </span>
         <span className="mt-0.5 block text-sm text-slate-600">{summary}</span>
-        <span className="mt-0.5 block text-xs text-slate-400">{names}</span>
+        {names && <span className="mt-0.5 block text-xs text-slate-400">{names}</span>}
       </span>
     </button>
   );
