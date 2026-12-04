@@ -156,6 +156,80 @@ function pickedFromQuery(search: string): Picked | null {
   return { grade, year, dept, termId, selected, choices };
 }
 
+/** 새로고침해도 이어서 볼 수 있게 이 탭에만 남겨 두는 내용 (이메일은 남기지 않는다). */
+const SAVE_KEY = "grad-navi:progress";
+type Kept = {
+  step: Step;
+  grade: number | null;
+  year: number | null;
+  dept: string | null;
+  termId: string | null;
+  selected: string[];
+  choices: Choices;
+};
+
+/** 탭에 남겨 둔 내용을 읽는다. 아는 값만 받고, 첫 화면이었거나 읽지 못하면 null. */
+function readKept(): Kept | null {
+  try {
+    const raw: unknown = JSON.parse(window.sessionStorage.getItem(SAVE_KEY) ?? "null");
+    if (typeof raw !== "object" || raw === null) return null;
+    const r = raw as Record<string, unknown>;
+    const step = STEP_ORDER.find((s) => s === r.step);
+    if (!step) return null;
+    const grade = [1, 2, 3, 4].find((g) => g === r.grade) ?? null;
+    const year = ADMISSION_YEARS.find((y) => y === r.year) ?? null;
+    const termId = typeof r.termId === "string" && validTermId(r.termId) ? r.termId : null;
+    const depts = year === null ? [] : departmentsOf(year);
+    const dept = typeof r.dept === "string" && depts.includes(r.dept) ? r.dept : null;
+    const known = new Set<string>([...buildExams(null, "global").map((e) => e.id), ALT_ID]);
+    const selected = Array.isArray(r.selected)
+      ? [...new Set(r.selected.filter((x): x is string => typeof x === "string" && known.has(x)))]
+      : [];
+    const choices: Choices = {};
+    if (typeof r.choices === "object" && r.choices !== null) {
+      for (const [key, value] of Object.entries(r.choices)) {
+        if (known.has(key) && typeof value === "string" && value.length <= 100) choices[key] = value;
+      }
+    }
+    return { step, grade, year, dept, termId, selected, choices };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 가려는 단계가 지금 입력된 내용으로 볼 수 있는 단계인지 보고, 아니면 볼 수 있는 가장 먼 단계로 바꾼다.
+ * 브라우저의 뒤로·앞으로 가기와 새로고침 복원에서 쓴다. 메일 주소를 받는 마지막 단계는 다시 열지 않는다.
+ */
+function clampStep(target: Step, d: Omit<Kept, "step" | "choices">): Step {
+  if (target === "start") return "start";
+  let max: Step = "grade";
+  // 학년 없이 만든 예전 주소로 들어온 경우도 있어, 학번이 있으면 학년 단계는 지난 것으로 본다.
+  if (d.termId !== null && (d.grade !== null || d.year !== null)) max = "input";
+  if (max === "input" && d.year !== null && (d.dept !== null || departmentsOf(d.year).length === 0)) {
+    max = "exams";
+  }
+  if (max === "exams" && d.selected.length > 0) max = "notify";
+  return STEP_ORDER.indexOf(target) <= STEP_ORDER.indexOf(max) ? target : max;
+}
+
+/** 자동 점검 시각을 한국 시간 "12/5 09:19" 로 */
+function checkedLabel(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Seoul",
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(d);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${Number(get("month"))}/${Number(get("day"))} ${get("hour")}:${get("minute")}`;
+}
+
 export default function Wizard() {
   const [step, setStep] = useState<Step>("start");
   const [query, setQuery] = useState("");
@@ -267,20 +341,94 @@ export default function Wizard() {
 
   // 다른 브라우저에서 이어 보기: 주소에 담긴 내용이 있으면 바로 내 일정을 연다.
   // (카카오톡 안에서는 이미지가 저장되지 않아, 같은 일정을 바깥 브라우저에서 열어 준다.)
+  // 주소에 없으면, 새로고침 전에 이 탭에서 보던 곳을 다시 연다.
+  const restoredOnce = useRef(false);
+  // 단계가 브라우저의 뒤로·앞으로 가기나 복원으로 바뀌었는지 (그때는 방문 기록을 새로 쌓지 않는다)
+  const fromHistory = useRef(false);
   useEffect(() => {
+    if (restoredOnce.current) return;
+    restoredOnce.current = true;
     const saved = pickedFromQuery(window.location.search);
-    if (!saved) return;
-    window.history.replaceState(null, "", window.location.pathname);
+    if (saved) {
+      window.history.replaceState(null, "", window.location.pathname);
+      queueMicrotask(() => {
+        setGrade(saved.grade);
+        setYear(saved.year);
+        setDept(saved.dept);
+        setTermId(saved.termId);
+        setSelected(saved.selected);
+        setChoices(saved.choices);
+        setToday(localToday());
+        setStep("plan");
+      });
+      return;
+    }
+    // 새로고침이나 뒤로 가기로 돌아온 경우에만 이어서 보여 준다. 주소를 새로 열면 첫 화면부터 시작한다.
+    const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+    if (nav?.type !== "reload" && nav?.type !== "back_forward") return;
+    const kept = readKept();
+    if (!kept) return;
+    const next = clampStep(kept.step, kept);
     queueMicrotask(() => {
-      setGrade(saved.grade);
-      setYear(saved.year);
-      setDept(saved.dept);
-      setTermId(saved.termId);
-      setSelected(saved.selected);
-      setChoices(saved.choices);
+      setGrade(kept.grade);
+      setYear(kept.year);
+      setDept(kept.dept);
+      setTermId(kept.termId);
+      setSelected(kept.selected);
+      setChoices(kept.choices);
       setToday(localToday());
-      setStep("plan");
+      // 보던 화면 그대로 이어지는 것이므로 방문 기록은 쌓지 않고, 지금 기록에 단계만 적어 둔다.
+      fromHistory.current = true;
+      window.history.replaceState({ step: next }, "");
+      setStep(next);
     });
+  }, []);
+
+  // 입력한 내용을 이 탭에 남긴다. 위의 복원이 먼저 읽은 뒤에 실행된다.
+  useEffect(() => {
+    try {
+      const kept: Kept = { step, grade, year, dept, termId, selected, choices };
+      window.sessionStorage.setItem(SAVE_KEY, JSON.stringify(kept));
+    } catch {
+      // 저장이 막힌 브라우저에서는 새로고침 복원만 안 될 뿐, 화면은 그대로 동작한다.
+    }
+  }, [step, grade, year, dept, termId, selected, choices]);
+
+  // 브라우저의 뒤로·앞으로 가기를 화면 단계와 맞춘다. 단계가 바뀔 때마다 방문 기록을 하나 쌓는다.
+  const latest = useRef({ step, grade, year, dept, termId, selected });
+  useEffect(() => {
+    latest.current = { step, grade, year, dept, termId, selected };
+  });
+  // 마지막으로 기록에 반영한 단계. 같은 단계로 다시 불려도(개발 모드의 이중 실행) 기록을 또 쌓지 않는다.
+  const seenStep = useRef<Step | null>(null);
+  useEffect(() => {
+    const prev = seenStep.current;
+    seenStep.current = step;
+    if (prev === null) {
+      // 처음에는 지금 기록에 단계만 적어 둔다. 새로고침 복원은 복원한 단계로 다시 적는다.
+      window.history.replaceState({ step }, "");
+      return;
+    }
+    if (prev === step) return;
+    if (fromHistory.current) {
+      fromHistory.current = false;
+      return;
+    }
+    window.history.pushState({ step }, "");
+  }, [step]);
+  useEffect(() => {
+    function onPop(e: PopStateEvent) {
+      const s = (e.state as { step?: unknown } | null)?.step;
+      const target: Step = typeof s === "string" && s in STEP_LABEL ? (s as Step) : "start";
+      const next = clampStep(target, latest.current);
+      if (next === latest.current.step) return;
+      fromHistory.current = true;
+      setToday((t) => t ?? localToday());
+      setStep(next);
+      window.scrollTo(0, 0);
+    }
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
   }, []);
 
   // 익명 사용 기록. 어느 단계까지 갔는지와 고른 학번·학과·시험만 남긴다 (이메일·이름은 남기지 않는다).
@@ -823,6 +971,10 @@ export default function Wizard() {
                 ...new Set(pickable.map((p) => p.exam.scheduleSource).filter((x): x is string => !!x)),
               ];
               const word = g.id === "mock" ? "신청" : "접수";
+              // 매일 자동 점검이 이 묶음의 공지를 마지막으로 읽은 시각 (학교 공지와 주관사 사이트를 따로 센다)
+              const checked = checkedLabel(
+                g.id === "mock" ? schedule?.checked?.school : schedule?.checked?.official,
+              );
               return (
                 <div key={g.id} className="rounded-2xl border border-slate-200">
                   <GroupHeader
@@ -954,7 +1106,10 @@ export default function Wizard() {
                         </div>
                       )}
                       {sources.length > 0 && (
-                        <p className="px-1 text-xs text-slate-400">{sources.join(" / ")}</p>
+                        <p className="px-1 text-xs text-slate-500">
+                          {sources.join(" / ")}
+                          {checked && <span className="block">마지막 자동 확인 {checked}</span>}
+                        </p>
                       )}
                     </div>
                   )}

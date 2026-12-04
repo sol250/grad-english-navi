@@ -42,4 +42,9 @@ export type ScheduleData = {
   sessions: SessionRow[];
   rules: RollingRuleRow[];
   programs: ProgramRow[];
+  /**
+   * 매일 자동 점검이 공지를 마지막으로 읽는 데 성공한 시각 (ISO). 한 번도 성공하지 못했으면 null.
+   * official: 시험 주관사 사이트, school: 학교 공지.
+   */
+  checked?: { official: string | null; school: string | null };
 };
