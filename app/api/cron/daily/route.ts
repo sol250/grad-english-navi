@@ -4,6 +4,7 @@ import { extractSchedule } from "@/lib/ai/extract";
 import { fetchNotice } from "@/lib/ai/fetchNotice";
 import { saveExtraction } from "@/lib/ai/store";
 import { db, dbConfigured } from "@/lib/db";
+import { notifyOperator, type OperatorNotice } from "@/lib/operator";
 import { baseUrlOf, sendDailyReminders, type SendSummary } from "@/lib/reminders";
 import { loadSchedule, todayInKorea } from "@/lib/schedule";
 
@@ -21,7 +22,13 @@ function authorized(request: Request): boolean {
 }
 
 type SourceRow = { id: string; url: string; last_hash: string | null };
-type SourceResult = { url: string; status: "same" | "changed" | "deferred" | "error"; note?: string };
+type SourceResult = {
+  url: string;
+  status: "same" | "changed" | "deferred" | "error";
+  note?: string;
+  /** changed 일 때: 뽑은 항목이 자동 검사를 모두 통과했는지 */
+  allOk?: boolean;
+};
 
 /** 등록된 공지 주소를 다시 읽고, 내용이 바뀐 것만 AI로 추출해 승인 대기에 올린다. */
 async function recheckSources(today: string): Promise<SourceResult[]> {
@@ -58,7 +65,7 @@ async function recheckSources(today: string): Promise<SourceResult[]> {
         .from("sources")
         .update({ last_hash: notice.hash, last_checked_at: now, last_changed_at: now, last_error: null })
         .eq("id", source.id);
-      return { url: source.url, status: "changed" };
+      return { url: source.url, status: "changed", allOk: checked.allOk };
     } catch (e) {
       const note = e instanceof Error ? e.message : "알 수 없는 오류";
       await client.from("sources").update({ last_checked_at: now, last_error: note }).eq("id", source.id);
@@ -80,11 +87,23 @@ export async function GET(request: Request) {
   } catch (e) {
     sources = { error: e instanceof Error ? e.message : "공지 재확인 실패" };
   }
+  // 승인 대기가 새로 생겼으면 운영자에게 알린다. 승인해야 학생 화면에 반영되기 때문이다.
+  let operator: OperatorNotice | { error: string } = "none";
+  if (Array.isArray(sources)) {
+    try {
+      operator = await notifyOperator(
+        sources.filter((s) => s.status === "changed").map((s) => ({ url: s.url, allOk: s.allOk ?? false })),
+        baseUrlOf(request),
+      );
+    } catch (e) {
+      operator = { error: e instanceof Error ? e.message : "운영자 알림 실패" };
+    }
+  }
   let reminders: SendSummary | { error: string };
   try {
     reminders = await sendDailyReminders(await loadSchedule(), today, baseUrlOf(request));
   } catch (e) {
     reminders = { error: e instanceof Error ? e.message : "알림 발송 실패" };
   }
-  return Response.json({ today, sources, reminders });
+  return Response.json({ today, sources, operator, reminders });
 }
