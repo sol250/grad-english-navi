@@ -81,7 +81,10 @@ function drawSchedule(data: ScheduleImage): HTMLCanvasElement | null {
   ctx.font = `28px ${FONT}`;
   const noteLines = data.sections.map((s) => wrap(ctx, s.note, inner - 64));
   ctx.font = `24px ${FONT}`;
-  const hintLines = data.sections.map((s) => s.items.map((it) => wrap(ctx, it.hint, inner - 150)));
+  // 설명에 줄바꿈이 있으면 줄마다 따로 접는다.
+  const hintLines = data.sections.map((s) =>
+    s.items.map((it) => it.hint.split("\n").flatMap((line) => wrap(ctx, line, inner - 150))),
+  );
   const footerLines = data.footer.flatMap((f) => wrap(ctx, f, inner));
 
   let height = 230;
@@ -105,7 +108,7 @@ function drawSchedule(data: ScheduleImage): HTMLCanvasElement | null {
   ctx.textBaseline = "alphabetic";
   ctx.fillStyle = "#ffffff";
   ctx.font = `bold 52px ${FONT}`;
-  ctx.fillText("내 졸업인증 일정", PAD, 96);
+  ctx.fillText("내 외국어졸업인증 일정", PAD, 96);
   ctx.font = `30px ${FONT}`;
   ctx.fillText(data.subtitle, PAD, 150);
 

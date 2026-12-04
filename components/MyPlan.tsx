@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { AltTimeline, Notice, Timeline } from "@/components/Wizard";
+import { AltTimeline, CertCheck, Notice, Timeline } from "@/components/Wizard";
 import { ALT_ID, altProgramFor, buildExams, termLabel } from "@/lib/data";
 import type { ScheduleData } from "@/lib/db";
 import {
@@ -182,11 +182,11 @@ function Body({
           </>
         ) : (
           <>
-            <p className="mt-2 text-xl font-bold">미리 인증하면 졸업 시까지 유지됩니다</p>
+            <p className="mt-2 text-xl font-bold">미리 인증해 둘 수 있습니다</p>
             <p className="mt-1 text-sm text-blue-100">
-              성적은 응시일부터 2년 안에 인증 신청해야 합니다.
+              한번 인증되면 철회되지 않습니다.
               <br />
-              성적이 발표되면 바로 신청하세요.
+              유효기간(2년) 만료 1주일 전까지 신청하세요.
             </p>
           </>
         )}
@@ -201,6 +201,7 @@ function Body({
                 plan={p}
                 today={today}
                 note={planNote(p, hasDeadline)}
+                hasDeadline={hasDeadline}
                 items={timelineItems(p, me.termId, row ? criterionFor(row, p.exam) : null)}
                 onPick={(round) => onPick(p.exam.id, round)}
               />
@@ -265,6 +266,7 @@ function Body({
         {saving ? " 저장하는 중…" : ""}
       </p>
 
+      <CertCheck />
       <Notice />
 
       <div className="rounded-2xl border border-slate-200 p-4 text-sm text-slate-600">
@@ -274,9 +276,7 @@ function Body({
         <p className="mt-1">
           {me.unsubscribed
             ? "현재 알림이 꺼져 있습니다."
-            : hasDeadline
-              ? "접수 마감과 인증 신청 권장일의 7일 전, 3일 전, 당일에 메일을 보냅니다."
-              : "접수 마감 7일 전, 3일 전, 당일과 성적 발표일에 메일을 보냅니다."}
+            : "마감 3일 전 · 당일, 성적 발표일에 메일을 보냅니다."}
         </p>
         <button
           type="button"

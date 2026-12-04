@@ -6,6 +6,7 @@ import { calendarEvents, icsHref, type CalEvent } from "@/lib/calendar";
 import {
   ADMISSION_YEARS,
   ALT_ID,
+  altProgramClosed,
   altProgramFor,
   ALT_PROGRAM_COMMON,
   CRITERIA_SOURCE,
@@ -34,6 +35,7 @@ import {
 import type { Choices } from "@/lib/progress";
 import {
   ALT_NOTE,
+  CERT_CHECK,
   altTimelineItems,
   applyChoice,
   criterionFor,
@@ -45,6 +47,7 @@ import {
   examAllowed,
   formatDate,
   formatDateLong,
+  formatDateShortYear,
   judgeCriteria,
   planBadge,
   planExam,
@@ -57,7 +60,7 @@ import {
   type TimelineItem,
 } from "@/lib/plan";
 
-type Step = "start" | "input" | "criteria" | "exams" | "plan" | "notify" | "send";
+type Step = "start" | "grade" | "input" | "criteria" | "exams" | "plan" | "notify" | "send";
 type OpenGroup = ExamGroupId | "alt" | null;
 type NotifyState =
   | { status: "idle" }
@@ -73,10 +76,11 @@ type ImageView = {
   inApp: boolean;
 };
 
-const STEP_ORDER: Step[] = ["input", "criteria", "exams", "plan", "notify", "send"];
+const STEP_ORDER: Step[] = ["grade", "input", "criteria", "exams", "plan", "notify", "send"];
 const STEP_LABEL: Record<Step, string> = {
   start: "시작",
-  input: "정보 입력",
+  grade: "학년",
+  input: "학번·학과",
   criteria: "내 기준",
   exams: "인증 방법",
   plan: "내 일정",
@@ -102,6 +106,8 @@ export function showDate(today: string, iso: string): string {
 
 /** 화면에서 고른 내용. 다른 브라우저에서 이어 볼 때 주소에 담는다 (이메일은 담지 않는다). */
 type Picked = {
+  /** 학년 (1~4). 예전에 만든 주소에는 없다 */
+  grade: number | null;
   year: number;
   dept: string | null;
   termId: string;
@@ -114,6 +120,7 @@ function pickedToQuery(s: Picked): string {
   p.set("y", String(s.year));
   if (s.dept) p.set("d", s.dept);
   p.set("t", s.termId);
+  if (s.grade !== null) p.set("g", String(s.grade));
   p.set("e", s.selected.join(","));
   if (Object.keys(s.choices).length > 0) p.set("c", JSON.stringify(s.choices));
   return p.toString();
@@ -144,7 +151,9 @@ function pickedFromQuery(search: string): Picked | null {
   } catch {
     // 회차 선택을 읽지 못하면 가장 빠른 회차로 보여 준다.
   }
-  return { year, dept, termId, selected, choices };
+  const g = Number(p.get("g"));
+  const grade = [1, 2, 3, 4].includes(g) ? g : null;
+  return { grade, year, dept, termId, selected, choices };
 }
 
 export default function Wizard() {
@@ -154,6 +163,8 @@ export default function Wizard() {
   const [year, setYear] = useState<number | null>(null);
   // 졸업 시기는 학생이 직접 고를 때까지 비워 둔다.
   const [termId, setTermId] = useState<string | null>(null);
+  // 학년. 1~3학년은 졸업 시기를 묻지 않고 기한 없는 일정으로 안내한다.
+  const [grade, setGrade] = useState<number | null>(null);
   // 고른 인증 방법: 시험 id 와, 대체프로그램을 넣었으면 ALT_ID
   const [selected, setSelected] = useState<string[]>([]);
   const [openGroup, setOpenGroup] = useState<OpenGroup>(null);
@@ -162,9 +173,15 @@ export default function Wizard() {
 
   // 졸업 시기 선택지는 오늘 날짜로 계산한다. 해가 바뀌면 저절로 다음 학기로 넘어간다.
   const terms = useMemo(() => (today ? gradTerms(today) : []), [today]);
-  const label = termId && today ? termLabel(termId, today) : "";
+  // 화면 위에 보여 주는 한마디. 1~3학년은 졸업 시기 대신 학년으로 보여 준다.
+  const label =
+    grade !== null && grade < 4 ? `${grade}학년` : termId && today ? termLabel(termId, today) : "";
   const { certifyBy, applyBy } = deadlines(termId ?? LATER_TERM);
   const hasDeadline = certifyBy !== null && applyBy !== null;
+  // 가장 가까운 졸업 시기가 아니라 그다음 시기를 고른 4학년 (예: 12월에 고른 8월 졸업).
+  // 기한이 멀어 지금 접수 마감보다 시험 기간이 쓸모 있고, 다음 학기 일정은 아직 공지 전이다.
+  // 앞 시기가 선택지에서 빠지면(2/1, 8/1) 저절로 가장 가까운 시기가 되어 마감 표시로 바뀐다.
+  const farTerm = hasDeadline && terms.length > 1 && termId === terms[1].id;
 
   const yearDepts = useMemo(() => (year === null ? [] : departmentsOf(year)), [year]);
   const hasTable = year !== null && yearDepts.length > 0;
@@ -209,13 +226,29 @@ export default function Wizard() {
   const altChosen = altProgram !== undefined && selected.includes(ALT_ID);
   const chosenNames = [...chosenPlans.map((p) => p.exam.name), ...(altChosen ? ["대체프로그램"] : [])];
 
+  // 이 졸업 학기에 맞는 대체프로그램이 있었지만 접수가 끝났는지 (아직 공지 전인 것과 구분한다)
+  const altClosed =
+    today !== null && termId !== null && !altProgram && altProgramClosed(schedule, termId, today);
+  // 기한 안에 끝낼 수 있는 방법이 하나도 없는지. 마감 직전에 들어온 학생에게 따로 안내한다.
+  const nothingLeft =
+    hasDeadline &&
+    plans.length > 0 &&
+    plans.every((p) => p.noSchedule || p.feasible.length === 0) &&
+    !altProgram;
+
+  // 기한 없는 수시 응시는 정해진 마감이 없어 캘린더에도 메일에도 알릴 날짜가 없다.
+  const noAlertPlans = chosenPlans.filter((p) => p.rolling && !p.last);
   // 알림을 받을 일정. 알림 단계에서 체크를 뺀 것은 캘린더와 메일 모두에서 빠진다.
   const picks: { id: string; name: string }[] = [
-    ...chosenPlans.map((p) => ({ id: p.exam.id, name: p.exam.name })),
+    ...chosenPlans
+      .filter((p) => !noAlertPlans.includes(p))
+      .map((p) => ({ id: p.exam.id, name: p.exam.name })),
     ...(altChosen ? [{ id: ALT_ID, name: "대체프로그램" }] : []),
   ];
   const alertNames = picks.filter((x) => !muted.includes(x.id)).map((x) => x.name);
-  const alertPlans = chosenPlans.filter((p) => !muted.includes(p.exam.id));
+  const alertPlans = chosenPlans.filter(
+    (p) => !noAlertPlans.includes(p) && !muted.includes(p.exam.id),
+  );
   const altAlert = altChosen && !muted.includes(ALT_ID);
   const calEvents =
     today && termId
@@ -227,7 +260,10 @@ export default function Wizard() {
         })
       : [];
 
+  const canSubmitGrade = grade !== null && termId !== null;
   const canSubmitInput = termId !== null && year !== null && (dept !== null || !hasTable);
+  // 대체프로그램은 3학년부터 신청할 수 있다. 학년을 모르면(예전 주소) 막지 않는다.
+  const altAllowed = grade === null || grade >= 3;
 
   // 다른 브라우저에서 이어 보기: 주소에 담긴 내용이 있으면 바로 내 일정을 연다.
   // (카카오톡 안에서는 이미지가 저장되지 않아, 같은 일정을 바깥 브라우저에서 열어 준다.)
@@ -236,6 +272,7 @@ export default function Wizard() {
     if (!saved) return;
     window.history.replaceState(null, "", window.location.pathname);
     queueMicrotask(() => {
+      setGrade(saved.grade);
       setYear(saved.year);
       setDept(saved.dept);
       setTermId(saved.termId);
@@ -269,6 +306,7 @@ export default function Wizard() {
     setDept(null);
     setQuery("");
     setTermId(null);
+    setGrade(null);
     setSelected([]);
     setChoices({});
     setOpenGroup(null);
@@ -368,7 +406,7 @@ export default function Wizard() {
       note,
       items: items.map((it, i) => ({
         label: it.label,
-        dateText: showDate(today, it.date),
+        dateText: `${showDate(today, it.date)}${it.dateSuffix ?? ""}`,
         pill: timelinePill(items, today, i),
         hint: it.hint,
         accent: it.accent,
@@ -430,7 +468,7 @@ export default function Wizard() {
   /** 카카오톡 안에서: 지금 일정을 그대로 기기의 기본 브라우저에서 연다. */
   function openOutside() {
     if (year === null || !termId) return;
-    const url = `${window.location.origin}/?${pickedToQuery({ year, dept, termId, selected, choices })}`;
+    const url = `${window.location.origin}/?${pickedToQuery({ grade, year, dept, termId, selected, choices })}`;
     window.location.href = `kakaotalk://web/openExternal?url=${encodeURIComponent(url)}`;
   }
 
@@ -459,7 +497,7 @@ export default function Wizard() {
             }}
           >
             <div>
-              <p className="text-sm font-semibold text-blue-700">가천대학교 글로벌캠퍼스 영어 졸업인증</p>
+              <p className="text-sm font-semibold text-blue-700">가천대학교 글로벌캠퍼스 외국어졸업인증</p>
               <h1
                 className="mt-1.5 font-bold leading-snug text-slate-900"
                 style={{ fontSize: "clamp(26px, calc(26px + (100dvh - 600px) * 0.03), 32px)" }}
@@ -469,7 +507,7 @@ export default function Wizard() {
                 인증을 놓치지 않게
               </h1>
               <p className="mt-2.5 text-[15px] leading-relaxed text-slate-600">
-                졸업 시기·학번·학과를 입력하면
+                학년·학번·학과를 입력하면
                 <br />
                 기준 점수와 인증 일정을 안내합니다.
               </p>
@@ -488,7 +526,7 @@ export default function Wizard() {
             <PrimaryButton
               onClick={() => {
                 setToday(localToday());
-                setStep("input");
+                setStep("grade");
               }}
             >
               내 기준 확인하기
@@ -496,27 +534,63 @@ export default function Wizard() {
           </section>
         )}
 
-        {step === "input" && (
+        {step === "grade" && (
           <section className="flex flex-col gap-9">
-            <Title title="정보를 입력해 주세요" sub="가입 없이 바로 확인할 수 있습니다." />
+            <Title title="학년을 선택해 주세요" sub="가입 없이 바로 확인할 수 있습니다." />
 
-            <Field label="졸업 예정 시기">
+            <Field label="학년">
               <div className="flex flex-wrap gap-2">
-                {terms.map((t) => (
+                {[1, 2, 3, 4].map((g) => (
                   <Chip
-                    key={t.id}
-                    active={t.id === termId}
+                    key={g}
+                    active={g === grade}
                     onClick={() => {
-                      setTermId(t.id);
+                      if (g === grade) return;
+                      setGrade(g);
+                      // 1~3학년은 졸업 시기를 묻지 않는다. 4학년은 아래에서 직접 고른다.
+                      setTermId(g < 4 ? LATER_TERM : null);
                       setSelected([]);
                       setChoices({});
                     }}
                   >
-                    {t.label}
+                    {g}학년
                   </Chip>
                 ))}
               </div>
+              <p className="mt-3 text-sm text-slate-500">
+                초과학기·졸업유예는 4학년을 선택해 주세요.
+              </p>
             </Field>
+
+            {grade === 4 && (
+              <Field label="졸업 예정 시기">
+                <div className="flex flex-wrap gap-2">
+                  {terms.map((t) => (
+                    <Chip
+                      key={t.id}
+                      active={t.id === termId}
+                      onClick={() => {
+                        setTermId(t.id);
+                        setSelected([]);
+                        setChoices({});
+                      }}
+                    >
+                      {t.label}
+                    </Chip>
+                  ))}
+                </div>
+              </Field>
+            )}
+
+            <PrimaryButton disabled={!canSubmitGrade} onClick={() => setStep("input")}>
+              다음
+            </PrimaryButton>
+          </section>
+        )}
+
+        {step === "input" && (
+          <section className="flex flex-col gap-9">
+            <Title title="학번과 학과를 선택해 주세요" />
 
             <Field label="학번">
               <div className="flex flex-wrap gap-2">
@@ -577,26 +651,30 @@ export default function Wizard() {
               )}
             </Field>
 
-            <PrimaryButton disabled={!canSubmitInput} onClick={() => setStep("criteria")}>
-              내 기준 보기
-            </PrimaryButton>
+            <NavButtons
+              onBack={() => setStep("grade")}
+              onNext={() => setStep("criteria")}
+              nextLabel="내 기준 보기"
+              nextDisabled={!canSubmitInput}
+            />
           </section>
         )}
 
         {step === "criteria" && year !== null && criteria && today && (
           <section className="flex flex-col gap-4">
             <Title
-              title="내 졸업인증 기준"
+              title="내 외국어졸업인증 기준"
               sub={`${year}학번${dept ? ` · ${dept}` : ""} · ${label}`}
             />
 
             {!hasDeadline && (
               <div className="rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3.5 text-sm leading-relaxed text-blue-900">
-                <p className="font-bold">미리 인증하면 졸업 시까지 유지됩니다</p>
+                {/* 국제어학원 안내: 한번 인증되면 철회 불가, 유효기간 만료 최소 1주일 전에 제출 */}
+                <p className="font-bold">미리 인증해 둘 수 있습니다</p>
                 <p className="mt-1">
-                  성적은 응시일부터 2년 안에 인증 신청해야 합니다.
+                  한번 인증되면 철회되지 않습니다.
                   <br />
-                  성적이 발표되면 바로 신청하세요.
+                  유효기간(2년) 만료 1주일 전까지 신청하세요.
                 </p>
               </div>
             )}
@@ -640,22 +718,44 @@ export default function Wizard() {
               <div className="rounded-2xl border border-slate-200 px-5 py-3 text-sm">
                 <Row
                   dark
-                  label="인증 신청 권장일"
-                  value={
+                  // 디데이는 이름 옆에 둔다. 날짜 옆에 두면 아래 줄 날짜와 오른쪽 끝이 어긋난다.
+                  label={
                     <span className="flex items-center gap-2">
-                      <span className="font-bold text-slate-900">{formatDate(applyBy)}</span>
+                      인증 신청 권장일
                       <DdayPill today={today} date={applyBy} />
                     </span>
                   }
+                  value={<span className="font-bold">{formatDate(applyBy)}</span>}
                 />
                 <Row dark label="인증 기한" value={formatDate(certifyBy)} />
                 <p className="mt-1 pb-1.5 text-xs leading-relaxed text-slate-900">
-                  인증은 {formatDate(certifyBy)}까지 완료해야 합니다.
-                  <br />
-                  처리 기간을 고려해 {PROCESSING_DAYS}일 전 신청을 권장합니다.
+                  {certifyBy < today ? (
+                    // 기한을 넘긴 학생: 인증 자체는 계속 받을 수 있다 (국제어학원 안내).
+                    <>
+                      인증 기한이 지났습니다.
+                      <br />
+                      기한이 지나도 인증은 가능합니다.
+                    </>
+                  ) : (
+                    <>
+                      인증은 {formatDate(certifyBy)}까지 완료해야 합니다.
+                      <br />
+                      처리 기간을 고려해 {PROCESSING_DAYS}일 전 신청을 권장합니다.
+                    </>
+                  )}
                 </p>
               </div>
             )}
+
+            <div className="rounded-2xl border border-slate-200 px-5 py-4 text-sm leading-relaxed">
+              <p className="font-semibold text-slate-800">이미 기준 점수가 있다면</p>
+              <p className="mt-1 text-slate-600">
+                시험을 다시 보지 않고 바로 인증 신청할 수 있습니다.
+                <br />
+                학사행정 &gt; 외국어능력졸업인증신청
+              </p>
+              <p className="mt-1.5 text-slate-600">성적표를 인쇄해 사진·스캔 파일로 올립니다.</p>
+            </div>
 
             <div className="rounded-2xl border border-slate-200 p-5">
               <p className="text-sm font-semibold text-slate-800">성적 인정 조건</p>
@@ -681,10 +781,35 @@ export default function Wizard() {
               title="인증 방법을 선택해 주세요"
               sub={
                 hasDeadline
-                  ? `인증 신청 권장일 ${formatDate(applyBy)} 전에 성적이 발표되는 회차 기준입니다.\n여러 개를 선택할 수 있습니다.`
+                  ? `인증 신청 권장일 ${formatDate(applyBy)}까지 성적이 발표되는 회차 기준입니다.\n여러 개를 선택할 수 있습니다.`
                   : "현재 신청할 수 있는 회차 기준입니다.\n여러 개를 선택할 수 있습니다."
               }
             />
+
+            {nothingLeft && (
+              <div className="rounded-2xl border-2 border-amber-400 bg-amber-50 px-4 py-3.5 text-sm leading-relaxed text-amber-900">
+                <p className="font-bold">기한 안에 성적이 나오는 시험이 없습니다</p>
+                {/* 내용이 다른 두 안내를 흰 칸으로 나눈다: 점수가 이미 있는 경우, 기한을 넘기는 경우 */}
+                <div className="mt-2.5 rounded-xl bg-white/80 px-3 py-2.5">
+                  <p className="font-semibold">이미 기준 점수가 있다면</p>
+                  <p className="mt-0.5 text-slate-700">
+                    지금 바로 인증 신청하세요.
+                    <br />
+                    학사행정 &gt; 외국어능력졸업인증신청
+                  </p>
+                </div>
+                {/* 국제어학원 안내: 기한이 지나도 인증은 된다. 졸업 가능 여부는 학과 사무실에 연락한다. */}
+                <div className="mt-2 rounded-xl bg-white/80 px-3 py-2.5">
+                  <p className="font-semibold">기한이 지나도 인증은 가능합니다</p>
+                  <p className="mt-0.5 text-slate-700">
+                    국제어학원(031-750-5646)에 문의하세요.
+                    <br />
+                    졸업 반영은 학과 사무실에 확인하세요.
+                  </p>
+                </div>
+                <OutLink href={CRITERIA_SOURCE.url} className="mt-2" />
+              </div>
+            )}
 
             {EXAM_GROUPS.map((g) => {
               const groupPlans = plans.filter((p) => p.exam.group === g.id);
@@ -714,6 +839,11 @@ export default function Wizard() {
                         const rec = p.recommended;
                         // 접수 마감이 7일 이하로 남으면 빨갛게 보여 준다.
                         const soon = rec !== null && diffDays(today, rec.registrationDeadline) <= 7;
+                        // 응시료를 날짜와 같은 줄에 붙여도 되는 경우: 시험 기간만 짧게 쓰는 줄
+                        // 기한이 없거나 먼 학생에게는 가장 가까운 회차 하나가 아니라 시험 기간을 보여 준다.
+                        const showRange =
+                          !p.rolling && (!hasDeadline || farTerm) && p.feasible.length > 1;
+                        const feeInline = showRange;
                         return (
                           <button
                             key={p.exam.id}
@@ -755,6 +885,15 @@ export default function Wizard() {
                                   ) : (
                                     <>원하는 날짜에 응시</>
                                   )
+                                ) : showRange ? (
+                                  // 시험이 언제부터 언제까지 있는지. 기한이 있으면 feasible 이
+                                  // 권장일까지 성적이 나오는 회차뿐이라, 끝 날짜가 마지막 기회다.
+                                  <>
+                                    {/* 해를 넘기는 일정이 많아, 양쪽 모두 연도가 붙은 같은 형식으로 쓴다.
+                                        물결표 양옆을 띄우면 360px 폰에서 응시료가 다음 줄로 넘어간다. */}
+                                    시험 일정 {formatDateShortYear(p.feasible[0].testDate)}~
+                                    {formatDateShortYear(p.feasible[p.feasible.length - 1].testDate)}
+                                  </>
                                 ) : (
                                   <>
                                     <span className={soon ? "font-semibold text-red-600" : ""}>
@@ -763,7 +902,13 @@ export default function Wizard() {
                                     · 시험 {formatDate(rec.testDate)}
                                   </>
                                 )}
-                                {p.exam.fee ? ` · ${p.exam.fee}` : ""}
+                                {p.exam.fee &&
+                                  (feeInline ? (
+                                    ` · ${p.exam.fee}`
+                                  ) : (
+                                    // 마감일과 시험일을 같이 쓰는 줄은 응시료까지 넣으면 넘쳐서, 줄을 따로 준다.
+                                    <span className="block">응시료 {p.exam.fee}</span>
+                                  ))}
                               </p>
                             )}
                             {p.exam.id === "toefl" && (
@@ -775,6 +920,9 @@ export default function Wizard() {
                           </button>
                         );
                       })}
+                      {farTerm && g.id === "mock" && pickable.length > 0 && (
+                        <p className="px-1 text-xs text-slate-500">1학기·여름방학 일정은 공지 전</p>
+                      )}
                       {pickable.length === 0 && rest.length === 0 && (
                         <p className="px-1 py-2 text-sm text-slate-500">
                           현재 안내할 수 있는 일정이 없습니다.
@@ -829,12 +977,20 @@ export default function Wizard() {
               />
               {openGroup === "alt" && (
                 <div className="flex flex-col gap-3 border-t border-slate-200 p-3 text-sm">
+                  {!altAllowed && (
+                    <p className="rounded-xl bg-amber-50 px-4 py-3 text-amber-900">
+                      1·2학년은 신청 대상이 아닙니다.
+                      <br />
+                      3학년부터 신청할 수 있습니다.
+                    </p>
+                  )}
                   {altProgram ? (
                     <button
                       type="button"
                       aria-pressed={altChosen}
+                      disabled={!altAllowed}
                       onClick={() => toggle(ALT_ID)}
-                      className={`flex items-start gap-3 rounded-xl border px-3.5 py-3 text-left transition ${
+                      className={`flex items-start gap-3 rounded-xl border px-3.5 py-3 text-left transition disabled:opacity-50 ${
                         altChosen ? "border-blue-600 bg-blue-50" : "border-slate-200 bg-white"
                       }`}
                     >
@@ -845,13 +1001,27 @@ export default function Wizard() {
                           접수 {formatDate(altProgram.applyTo)}까지 · 수업{" "}
                           {formatDate(altProgram.classFrom)}~{formatDate(altProgram.classTo)}
                         </span>
+                        {altProgram.note && (
+                          <span className="mt-1 block whitespace-pre-line text-[13px] font-semibold text-blue-800">
+                            {altProgram.note}
+                          </span>
+                        )}
+                        {farTerm && (
+                          <span className="mt-1 block text-xs text-slate-500">
+                            1학기·여름방학 과정은 공지 전
+                          </span>
+                        )}
                       </span>
                     </button>
                   ) : (
                     <p className="rounded-xl bg-amber-50 px-4 py-3 text-amber-900">
-                      {hasDeadline
-                        ? `${label}에 맞는 일정은 아직 공지되지 않았습니다.`
-                        : "현재 접수할 수 있는 과정이 없습니다."}
+                      {altClosed
+                        ? hasDeadline
+                          ? `${label}에 맞는 과정은 접수가 끝났습니다.`
+                          : "이번 과정은 접수가 끝났습니다."
+                        : hasDeadline
+                          ? `${label}에 맞는 일정은 아직 공지되지 않았습니다.`
+                          : "현재 접수할 수 있는 과정이 없습니다."}
                       <br />
                       {ALT_PROGRAM_COMMON.frequency} 열립니다.
                     </p>
@@ -863,6 +1033,11 @@ export default function Wizard() {
                     <dd className="text-slate-800">{ALT_PROGRAM_COMMON.pass}</dd>
                     <dt className="text-slate-500">신청</dt>
                     <dd className="text-slate-800">{ALT_PROGRAM_COMMON.howToApply}</dd>
+                    <dt className="text-slate-500">수강료</dt>
+                    <dd className="text-slate-800">
+                      {ALT_PROGRAM_COMMON.fee}
+                      {altProgram?.payBy ? ` · ${formatDate(altProgram.payBy)}까지 입금` : ""}
+                    </dd>
                     <dd className="col-start-2 mt-3">
                       <OutLink href={altProgram ? altProgram.sourceUrl : ALT_PROGRAM_COMMON.pageUrl} />
                     </dd>
@@ -887,11 +1062,11 @@ export default function Wizard() {
         {step === "plan" && today && termId && (
           <section className="flex flex-col gap-5">
             <Title
-              title="내 졸업인증 일정"
+              title="내 외국어졸업인증 일정"
               sub={
                 hasDeadline
-                  ? `${label} 인증 기한에서 거꾸로 계산했습니다.`
-                  : "현재 신청할 수 있는 가장 가까운 일정입니다.\n미리 인증하면 졸업 시까지 유지됩니다."
+                  ? "시험 날짜를 기준으로 계산한 일정입니다."
+                  : "시험 날짜를 기준으로 계산한 일정입니다.\n미리 인증해 둘 수 있습니다. (인증 후 철회 불가)"
               }
             />
             {chosenPlans.map((p) => (
@@ -900,6 +1075,7 @@ export default function Wizard() {
                 plan={p}
                 today={today}
                 note={planNote(p, hasDeadline)}
+                hasDeadline={hasDeadline}
                 items={timelineItems(p, termId, row ? criterionFor(row, p.exam) : null)}
                 onPick={(round) => setChoices((prev) => ({ ...prev, [p.exam.id]: round }))}
                 onSave={() => saveImage(p.exam.id)}
@@ -922,6 +1098,7 @@ export default function Wizard() {
                 화면을 캡처해 저장해 주세요.
               </p>
             )}
+            {chosenNames.length > 0 && <CertCheck />}
             <Notice />
             <NavButtons
               onBack={() => setStep("exams")}
@@ -936,7 +1113,13 @@ export default function Wizard() {
           <section className="flex flex-col gap-7">
             <Title title="마감 알림 받기" sub="알림 받을 일정과 방법을 선택해 주세요." />
 
-            {picks.length > 1 ? (
+            {picks.length === 0 ? (
+              <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900">
+                알릴 날짜가 없습니다.
+                <br />
+                수시 응시는 정해진 마감 날짜가 없습니다.
+              </p>
+            ) : picks.length > 1 ? (
               <Field label="알림 받을 일정">
                 <div className="flex flex-col gap-2">
                   {picks.map((x) => {
@@ -957,7 +1140,13 @@ export default function Wizard() {
             ) : (
               <p className="text-sm text-slate-600">
                 알림 받을 일정:{" "}
-                <span className="font-semibold text-slate-900">{chosenNames.join(", ")}</span>
+                <span className="font-semibold text-slate-900">{picks[0].name}</span>
+              </p>
+            )}
+            {picks.length > 0 && noAlertPlans.length > 0 && (
+              <p className="-mt-4 text-xs leading-relaxed text-slate-500">
+                {noAlertPlans.map((p) => p.exam.name).join(", ")}: 수시 응시는 정해진 마감 날짜가
+                없어 알림에서 빠집니다.
               </p>
             )}
 
@@ -966,13 +1155,13 @@ export default function Wizard() {
                 <PickRow
                   on={channels.calendar}
                   title="캘린더에 저장"
-                  body="마감 날짜를 내 캘린더에 추가합니다."
+                  body="마감과 성적 발표 날짜를 내 캘린더에 추가합니다."
                   onClick={() => setChannels((c) => ({ ...c, calendar: !c.calendar }))}
                 />
                 <PickRow
                   on={channels.mail}
                   title="메일로 받기"
-                  body="마감 7일 전, 3일 전, 당일에 메일을 받습니다."
+                  body="마감 3일 전 · 당일, 성적 발표일에 메일을 받습니다."
                   onClick={() => setChannels((c) => ({ ...c, mail: !c.mail }))}
                 />
               </div>
@@ -982,8 +1171,10 @@ export default function Wizard() {
               onBack={() => setStep("plan")}
               onNext={() => setStep("send")}
               nextLabel={
-                alertNames.length === 0
-                  ? "일정을 선택해 주세요"
+                picks.length === 0
+                  ? "알릴 일정이 없습니다"
+                  : alertNames.length === 0
+                    ? "일정을 선택해 주세요"
                   : !channels.calendar && !channels.mail
                     ? "방법을 선택해 주세요"
                     : "다음"
@@ -1003,7 +1194,7 @@ export default function Wizard() {
                 today={today}
                 backQuery={
                   year !== null && termId
-                    ? pickedToQuery({ year, dept, termId, selected, choices })
+                    ? pickedToQuery({ grade, year, dept, termId, selected, choices })
                     : ""
                 }
                 onUse={logCalendar}
@@ -1015,9 +1206,7 @@ export default function Wizard() {
               <div className="rounded-2xl border border-slate-200 p-4">
                 <h3 className="text-base font-bold text-slate-900">메일로 받기</h3>
                 <p className="mt-1 text-sm leading-relaxed text-slate-600">
-                  {hasDeadline
-                    ? "마감 7일 전 · 3일 전 · 당일에 메일을 보냅니다."
-                    : "마감 7일 전 · 3일 전 · 당일, 성적 발표일에 메일을 보냅니다."}
+                  마감 3일 전 · 당일, 성적 발표일에 메일을 보냅니다.
                 </p>
                 {notify.status === "done" ? (
                   <div className="mt-3 rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-sm leading-relaxed text-emerald-900">
@@ -1154,7 +1343,7 @@ export default function Wizard() {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={imageView.img.dataUrl}
-              alt="내 졸업인증 일정표"
+              alt="내 외국어졸업인증 일정표"
               className="w-full rounded-xl bg-white"
             />
           </div>
@@ -1497,11 +1686,14 @@ function TimelineList({ items, today }: { items: TimelineItem[]; today: string }
                     }`}
                   >
                     {showDate(today, it.date)}
+                    {it.dateSuffix ?? ""}
                   </span>
                   {pill && <Pill tone={pill.tone}>{pill.text}</Pill>}
                 </span>
               </div>
-              {it.hint && <p className="mt-0.5 text-xs text-slate-500">{it.hint}</p>}
+              {it.hint && (
+                <p className="mt-0.5 whitespace-pre-line text-xs text-slate-500">{it.hint}</p>
+              )}
               {it.link && !past && (
                 <OutLink href={it.link.url} label={it.link.label} className="!py-1.5" />
               )}
@@ -1517,6 +1709,7 @@ export function Timeline({
   plan,
   today,
   note,
+  hasDeadline,
   items,
   onPick,
   onSave,
@@ -1524,8 +1717,10 @@ export function Timeline({
   plan: ExamPlan;
   today: string;
   note: string;
+  /** 인증 기한이 있는 학생인지. 있을 때만 회차 목록에 "마지막 기회"를 붙인다. */
+  hasDeadline: boolean;
   items: TimelineItem[];
-  /** 주면 "회차 바꾸기"가 나온다. 고른 회차 이름을 받는다. */
+  /** 주면 "다른 시험 날짜 보기"가 나온다. 고른 회차 이름을 받는다. */
   onPick?: (round: string) => void;
   /** 주면 이 일정표만 이미지로 저장하는 버튼이 나온다. */
   onSave?: () => void;
@@ -1548,7 +1743,7 @@ export function Timeline({
             onClick={() => setOpen(!open)}
             className="flex w-full items-center justify-between rounded-xl bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-800"
           >
-            회차 바꾸기
+            다른 시험 날짜 보기
             <Chevron open={open} />
           </button>
           {open && (
@@ -1558,8 +1753,10 @@ export function Timeline({
             >
               {plan.feasible.map((s, i) => {
                 const on = s === plan.recommended;
-                const tag =
-                  i === 0 ? "가장 빠름" : i === plan.feasible.length - 1 ? "마지막 기회" : null;
+                // 기한이 없거나 뒤 회차가 아직 공지 전이면 맨 끝 회차가 마지막 기회는 아니다.
+                const lastChance =
+                  hasDeadline && !plan.notAnnounced && i === plan.feasible.length - 1;
+                const tag = i === 0 ? "가장 빠름" : lastChance ? "마지막 기회" : null;
                 const round = roundLabel(s.round);
                 return (
                   <li key={s.round}>
@@ -1639,6 +1836,16 @@ export function AltTimeline({
   );
 }
 
+/** 인증됐는지 확인하는 방법. 신청하고 끝난 줄 알고 확인을 건너뛰지 않게 일정 아래에 둔다. */
+export function CertCheck() {
+  return (
+    <div className="rounded-2xl border border-slate-200 px-5 py-4 text-sm leading-relaxed">
+      <p className="font-semibold text-slate-800">인증됐는지 확인하기</p>
+      <p className="mt-1 whitespace-pre-line text-slate-600">{CERT_CHECK.join("\n")}</p>
+    </div>
+  );
+}
+
 export function Notice({ compact }: { compact?: boolean }) {
   return (
     <div
@@ -1648,7 +1855,7 @@ export function Notice({ compact }: { compact?: boolean }) {
     >
       <strong className="block font-bold">기준 점수와 시험 일정은 실제와 다를 수 있습니다.</strong>
       <span className="mt-1 block">
-        최종 기준과 마감은 학교·학과 공지에서 반드시 확인하세요.
+        최종 기준은 학교 공지에서 확인하세요.
       </span>
     </div>
   );
@@ -1719,7 +1926,7 @@ function Row({
   tight,
   dark,
 }: {
-  label: string;
+  label: React.ReactNode;
   value: React.ReactNode;
   /** 줄 간격을 좁힌다 (줄이 많은 표에서) */
   tight?: boolean;

@@ -9,7 +9,7 @@ export { CRITERIA, type CriteriaRow } from "./criteria.generated";
 
 /** 기준표 출처 (국제어학원 > 외국어졸업인증제. 학번별 기준표를 바로 받을 수 있는 페이지) */
 export const CRITERIA_SOURCE = {
-  label: "가천대학교 국제어학원 학번별 졸업인증 기준점수",
+  label: "가천대학교 국제어학원 학번별 외국어졸업인증 기준점수",
   url: "https://www.gachon.ac.kr/languagecenter/2460/subview.do",
 };
 
@@ -45,14 +45,22 @@ export function certifyByOf(termId: string): string | null {
 }
 
 /**
- * 오늘 고를 수 있는 졸업 학기. 인증 기한이 지나지 않은 가장 가까운 두 학기와 "그 이후".
- * 날짜로 계산하므로 해가 바뀌어도 코드를 고칠 필요가 없다 (1월 1일, 7월 1일에 한 칸씩 넘어간다).
+ * 이 졸업 학기를 고를 수 있는 마지막 날: 졸업하는 달의 전달 말일 (2월 졸업은 1/31, 8월 졸업은 7/31).
+ * 인증 기한(12월 말, 6월 말)이 지나도 인증은 할 수 있어서, 기한을 넘긴 학생도 자기 학기를 고를 수 있게 둔다.
+ */
+function selectableUntil(id: string): string {
+  return `${id.slice(0, 4)}-${id.endsWith("-02") ? "01" : "07"}-31`;
+}
+
+/**
+ * 오늘 고를 수 있는 졸업 학기. 아직 졸업하는 달이 오지 않은 가장 가까운 두 학기와 "그 이후".
+ * 날짜로 계산하므로 해가 바뀌어도 코드를 고칠 필요가 없다 (2월 1일, 8월 1일에 한 칸씩 넘어간다).
  */
 export function gradTerms(today: string): GradTerm[] {
   const y = Number(today.slice(0, 4));
   const ids: string[] = [];
   for (let yy = y; yy <= y + 2; yy += 1) ids.push(`${yy}-02`, `${yy}-08`);
-  const first = ids.findIndex((id) => (certifyByOf(id) as string) >= today);
+  const first = ids.findIndex((id) => selectableUntil(id) >= today);
   const open = ids.slice(first, first + 2);
   const next = ids[first + 2];
   const later = next.endsWith("-02")
@@ -171,6 +179,20 @@ const WINTER_MOCK: [string, string, string, string][] = [
   ["2027-01-14", "2027-01-19", "2027-01-21", "2027-01-27"],
 ];
 
+/**
+ * 교내 모의시험 신청 규칙 (국제어학원 공지 2026.08.03).
+ * 모든 회차가 월요일 09:00 에 신청을 열어 목요일 18:00 에 닫고, 선착순이라 정원이 차면 신청할 수 없다.
+ * 이 공지에 실린 회차(마지막 신청 마감 2027-01-14)까지만 이 규칙으로 안내한다.
+ */
+export const MOCK_REGISTER = {
+  openDaysBefore: 3,
+  openTime: "09:00",
+  closeTime: "18:00",
+  validThrough: "2027-01-14",
+  /** 시간대 하나의 정원 */
+  seats: { "mock-toeic": 40, "mock-speaking": 6, "mock-opic": 6 } as Record<string, number>,
+};
+
 /** which: 화·목 둘 다 / 화요일만 / 목요일만 */
 function mockSessions(which: "both" | "tue" | "thu"): Session[] {
   return WINTER_MOCK.map(([reg, tue, thu, score], i) => ({
@@ -278,7 +300,7 @@ export function buildExams(schedule: ScheduleData | null, campus: Campus): Exam[
 /** 대체프로그램을 일정에 넣었을 때 쓰는 id (시험 id 와 같은 자리에 저장한다) */
 export const ALT_ID = "alt-program";
 
-/** 졸업인증 대체프로그램 (국제어학원 공지) */
+/** 외국어졸업인증 대체프로그램 (국제어학원 공지) */
 export type AltProgram = {
   title: string;
   /** 접수 기간 */
@@ -287,7 +309,12 @@ export type AltProgram = {
   /** 수업 기간 */
   classFrom: string;
   classTo: string;
+  /** 일정표에 보이는 안내. 줄바꿈(\n)으로 나눈다. 없으면 빈 글자 */
   note: string;
+  /** 공지에 적힌 승인 처리 기간 (그 공지에서 확인한 경우만) */
+  approval?: string;
+  /** 공지에 적힌 수강료 입금기한 (그 공지에서 확인한 경우만) */
+  payBy?: string;
   sourceLabel: string;
   sourceUrl: string;
 };
@@ -331,18 +358,43 @@ export function altProgramFor(
     (pinned ? fit.find((x) => x.apply_to === pinned) : undefined) ??
     fit.find((x) => x.apply_to >= today);
   if (!p) return undefined;
+  // 졸업 가능 학기, 승인 처리 기간, 입금기한은 공지마다 다를 수 있어,
+  // 직접 확인해 적어 둔 공지일 때만 보여 준다. "졸업 가능"은 그 공지가 말한 학기의 학생에게만 보여 준다.
+  const known = Object.entries(ALT_PROGRAMS).find(([, x]) => x?.sourceUrl === p.source_url);
+  const approval = known?.[1]?.approval;
   return {
     title: p.title,
     applyFrom: p.apply_from,
     applyTo: p.apply_to,
     classFrom: p.class_from,
     classTo: p.class_to,
-    note: finishBy
-      ? `수업이 ${Number(p.class_to.slice(5, 7))}월 ${Number(p.class_to.slice(8, 10))}일에 끝나서 ${termLabel(termId, today)} 전에 이수할 수 있습니다. 승인까지 걸리는 기간은 공지에서 확인하세요.`
-      : "지금 접수할 수 있는 과정입니다.",
+    note: [known?.[0] === termId ? `이수하면 ${termLabel(termId, today)} 가능` : "", approval ?? ""]
+      .filter(Boolean)
+      .join("\n"),
+    approval,
+    payBy: known?.[1]?.payBy,
     sourceLabel: DB_SOURCE,
     sourceUrl: p.source_url ?? ALT_PROGRAM_COMMON.pageUrl,
   };
+}
+
+/**
+ * 이 졸업 학기에 맞는 과정이 있었지만 접수가 모두 끝났는지.
+ * "아직 공지되지 않았다"와 "접수가 끝났다"를 구분해서 안내하기 위해 쓴다.
+ */
+export function altProgramClosed(
+  schedule: ScheduleData | null,
+  termId: string,
+  today: string,
+): boolean {
+  const rows = schedule?.programs ?? [];
+  if (rows.length === 0) {
+    const p = ALT_PROGRAMS[termId];
+    return p !== undefined && p.applyTo < today;
+  }
+  const finishBy = certifyByOf(termId) ? `${termId}-15` : null;
+  const fit = rows.filter((p) => finishBy === null || p.class_to < finishBy);
+  return fit.length > 0 && fit.every((p) => p.apply_to < today);
 }
 
 /** 졸업 학기별로 공지된 대체프로그램 (DB에 승인된 일정이 없을 때 쓰는 기본값) */
@@ -353,7 +405,11 @@ export const ALT_PROGRAMS: Record<string, AltProgram | undefined> = {
     applyTo: "2026-12-18",
     classFrom: "2026-12-28",
     classTo: "2027-01-15",
-    note: "공지에 따르면 이수를 마치면 2027년 2월 졸업이 가능합니다. 승인은 이수 후 7일 이내에 처리됩니다.",
+    // 공지: "학부생은 이수완료시 2027년 2월 졸업 가능", "프로그램 이수완료 후 7일 이내 처리 예정"
+    note: "이수하면 2027년 2월 졸업 가능\n승인은 이수 후 7일 이내",
+    approval: "승인은 이수 후 7일 이내",
+    // 공지: "입금기한 : 2026. 12. 18.(금) 23:59까지" (접수 마감과 같은 날)
+    payBy: "2026-12-18",
     sourceLabel: "국제어학원 공지 (2026.11.04)",
     sourceUrl: "https://www.gachon.ac.kr/bbs/languagecenter/342/126739/artclView.do",
   },

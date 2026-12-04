@@ -2,7 +2,15 @@
 import { ALT_ID, ALT_PROGRAM_COMMON, altProgramFor, buildExams } from "@/lib/data";
 import type { ScheduleData } from "@/lib/db";
 import { sendMail } from "@/lib/mail";
-import { applyChoice, deadlines, diffDays, formatDate, planExam, roundLabel } from "@/lib/plan";
+import {
+  applyChoice,
+  deadlines,
+  diffDays,
+  formatDate,
+  mockRegisterHint,
+  planExam,
+  roundLabel,
+} from "@/lib/plan";
 import {
   activeSubscribers,
   claimNotification,
@@ -10,8 +18,8 @@ import {
   type Subscriber,
 } from "@/lib/subscribers";
 
-/** 마감 며칠 전에 알릴지 */
-const REMIND_DAYS = [7, 3, 0];
+/** 마감 며칠 전에 알릴지 (캘린더 알림과 같다: 3일 전과 당일) */
+const REMIND_DAYS = [3, 0];
 
 export type Reminder = {
   kind: "register" | "apply";
@@ -37,18 +45,26 @@ export function dueReminders(sub: Subscriber, schedule: ScheduleData, today: str
   for (const exam of exams) {
     const done = sub.progress?.[exam.id] ?? {};
     const mock = exam.group === "mock";
-    if (!mock && !done.applied) {
-      needsApply = true;
-      // 졸업이 먼 학생은 권장일이 없다. 대신 일정에 넣은 회차의 성적 발표일에 한 번 알린다.
-      const mine = !applyBy && done.round ? exam.sessions.find((s) => s.round === done.round) : null;
-      if (mine && mine.scoreReleaseDate === today) {
-        out.push({
-          kind: "apply",
-          targetKey: `score:${exam.id}:${mine.scoreReleaseDate}`,
-          title: `${exam.name} 성적 발표일`,
-          line: `${exam.name} 성적 발표일입니다. 응시했다면 성적을 확인하고, 기준을 넘었으면 바로 인증 신청하세요. 성적은 응시일부터 2년 안에 신청해야 합니다. (학사행정 > 외국어능력졸업인증신청)`,
-        });
-      }
+    if (!mock && !done.applied) needsApply = true;
+    // 일정에 넣은 회차의 성적 발표일에 한 번 알린다. 신청은 성적이 나온 날부터 할 수 있다.
+    // 이미 성적을 확인했거나 신청까지 끝냈다고 체크했으면 알리지 않는다.
+    const mine = done.round ? exam.sessions.find((s) => s.round === done.round) : null;
+    // 신청할 때 성적표를 사진이나 스캔 파일로 올려야 한다. TOEFL 은 원본도 따로 낸다.
+    const paper =
+      exam.id === "toefl"
+        ? "성적표 인쇄 후 사진·스캔 파일 첨부, 원본은 국제어학원에 제출"
+        : "성적표 인쇄 후 사진·스캔 파일 첨부";
+    if (mine && mine.scoreReleaseDate === today && !done.scored && !done.applied) {
+      out.push({
+        kind: "apply",
+        targetKey: `score:${exam.id}:${mine.scoreReleaseDate}`,
+        title: mock ? `${exam.name} 성적 공개일` : `${exam.name} 성적 발표일`,
+        line: mock
+          ? `${exam.name} 성적 공개일입니다. 응시했다면 성적을 확인하세요. 기준을 넘었으면 일주일 안에 자동으로 인증됩니다. (별도 신청 불필요)`
+          : applyBy
+            ? `${exam.name} 성적 발표일입니다. 응시했다면 성적을 확인하고, 기준을 넘었으면 바로 인증 신청하세요. 인증 신청 권장일은 ${formatDate(applyBy)}입니다. (학사행정 > 외국어능력졸업인증신청, ${paper})`
+            : `${exam.name} 성적 발표일입니다. 응시했다면 성적을 확인하고, 기준을 넘었으면 바로 인증 신청하세요. 성적은 유효기간(2년) 만료 1주일 전까지 신청해야 합니다. (학사행정 > 외국어능력졸업인증신청, ${paper})`,
+      });
     }
     if (done.registered) continue;
     // 학생이 직접 고른 회차가 있으면 그 회차의 마감을 알린다.
@@ -69,11 +85,15 @@ export function dueReminders(sub: Subscriber, schedule: ScheduleData, today: str
       title: plan.rolling ? `${exam.name} 접수 기한 ${dTag}` : `${exam.name} ${word} 마감 ${dTag}`,
       line: plan.rolling
         ? `${exam.name}은 수시 응시입니다. 접수 기한이 ${dLabel(left)}: ${formatDate(s.registrationDeadline)} (응시 기한 ${formatDate(s.testDate)})`
-        : `${exam.name} ${word} 마감이 ${dLabel(left)}: ${formatDate(s.registrationDeadline)} (${round ? `${round}, ` : ""}시험일 ${formatDate(s.testDate)})`,
+        : `${exam.name} ${word} 마감이 ${dLabel(left)}: ${formatDate(s.registrationDeadline)} (${round ? `${round}, ` : ""}시험일 ${formatDate(s.testDate)})${
+            mock && mockRegisterHint(exam.id, s.registrationDeadline)
+              ? ` ${mockRegisterHint(exam.id, s.registrationDeadline).split("\n").join(", ")}. 정원이 차면 신청할 수 없습니다.`
+              : ""
+          }`,
     });
   }
 
-  // 대체프로그램: 접수 마감 7일·3일 전과 당일, 그리고 수업 시작 전날
+  // 대체프로그램: 접수 마감 3일 전과 당일, 그리고 수업 시작 전날
   if (sub.exams.includes(ALT_ID)) {
     const done = sub.progress?.[ALT_ID] ?? {};
     const program = altProgramFor(schedule, sub.term_id, today, done.round);
@@ -84,7 +104,11 @@ export function dueReminders(sub: Subscriber, schedule: ScheduleData, today: str
           kind: "register",
           targetKey: `${ALT_ID}:${program.applyTo}:${left}`,
           title: `대체프로그램 접수 마감 ${left === 0 ? "D-DAY" : `D-${left}`}`,
-          line: `대체프로그램 접수 마감이 ${dLabel(left)}: ${formatDate(program.applyTo)} (${ALT_PROGRAM_COMMON.howToApply})`,
+          line: `대체프로그램 접수 마감이 ${dLabel(left)}: ${formatDate(program.applyTo)} (${ALT_PROGRAM_COMMON.howToApply})${
+            program.payBy
+              ? ` 수강료 ${ALT_PROGRAM_COMMON.fee}은 ${formatDate(program.payBy)}까지 입금해야 합니다.`
+              : ""
+          }`,
         });
       }
       if (!done.taken && diffDays(today, program.classFrom) === 1) {
@@ -132,7 +156,7 @@ export async function sendDailyReminders(
       to: sub.email,
       subject: `[졸업영어 내비] ${fresh[0].title}${fresh.length > 1 ? ` 외 ${fresh.length - 1}건` : ""}`,
       lines: [
-        "졸업 영어인증 일정 알림입니다.",
+        "외국어졸업인증 일정 알림입니다.",
         "",
         ...fresh.map((r) => `· ${r.line}`),
         "",

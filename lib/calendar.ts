@@ -1,6 +1,13 @@
 // 캘린더에 넣을 일정. 화면(고르는 목록)과 서버(.ics 파일)가 같은 값을 쓴다.
 import type { AltProgram } from "@/lib/data";
-import { altTimelineItems, deadlines, timelineItems, type ExamPlan, type TimelineItem } from "@/lib/plan";
+import {
+  MOCK_AUTO_HINT,
+  altTimelineItems,
+  deadlines,
+  timelineItems,
+  type ExamPlan,
+  type TimelineItem,
+} from "@/lib/plan";
 
 export type CalEvent = {
   /** 캘린더에 보이는 제목 (예: "OPIc 접수 마감") */
@@ -13,14 +20,18 @@ export type CalEvent = {
 
 const REGISTER = new Set(["접수 마감", "신청 마감", "접수 기한"]);
 const TEST = new Set(["시험일", "응시 기한"]);
+const SCORE = new Set(["성적 발표", "성적 공개"]);
 
+/** 일정 설명: 그 줄의 안내(선착순, 입금기한 등)와 바로 갈 주소를 한 줄로 */
 function noteOf(it: TimelineItem): string {
-  if (it.link) return `${it.link.label.replace(" 바로가기", "")}: ${it.link.url}`;
-  return it.hint;
+  const hint = it.hint.split("\n").join(" · ");
+  if (!it.link) return hint;
+  const link = `${it.link.label.replace(" 바로가기", "")}: ${it.link.url}`;
+  return hint ? `${hint} · ${link}` : link;
 }
 
 /**
- * 고른 일정에서 캘린더에 넣을 날짜를 뽑는다: 접수 마감, 시험일, 인증 신청 권장일.
+ * 고른 일정에서 캘린더에 넣을 날짜를 뽑는다: 접수 마감, 시험일, 성적 발표일, 인증 신청 권장일.
  * 지난 날짜는 뺀다. 기한 없는 수시 응시는 날짜가 날마다 바뀌어 넣지 않는다 (메일 알림과 같은 규칙).
  */
 export function calendarEvents(args: {
@@ -35,7 +46,26 @@ export function calendarEvents(args: {
   for (const plan of plans) {
     if (plan.exam.group !== "mock") needsApply = true;
     if (plan.rolling && !plan.last) continue;
+    const mock = plan.exam.group === "mock";
     for (const it of timelineItems(plan, termId, null)) {
+      if (SCORE.has(it.label)) {
+        // 수시 응시의 성적 발표일은 "늦어도 이날 응시" 기준으로 계산한 날이라 넣지 않는다.
+        if (plan.rolling) continue;
+        out.push(
+          mock
+            ? {
+                title: `${plan.exam.name} 성적 공개`,
+                date: it.date,
+                note: MOCK_AUTO_HINT,
+              }
+            : {
+                title: `${plan.exam.name} 성적 발표 · 인증 신청`,
+                date: it.date,
+                note: "성적 확인 후 바로 신청 · 학사행정 > 외국어능력졸업인증신청 · 성적표 인쇄 후 사진·스캔 파일 첨부",
+              },
+        );
+        continue;
+      }
       if (!REGISTER.has(it.label) && !TEST.has(it.label)) continue;
       out.push({ title: `${plan.exam.name} ${it.label}`, date: it.date, note: noteOf(it) });
     }
@@ -49,7 +79,7 @@ export function calendarEvents(args: {
   const { applyBy } = deadlines(termId);
   if (needsApply && applyBy) {
     out.push({
-      title: "졸업인증 신청 권장일",
+      title: "외국어졸업인증 신청 권장일",
       date: applyBy,
       note: "학사행정 > 외국어능력졸업인증신청",
     });
@@ -159,7 +189,8 @@ export function icsHref(events: CalEvent[], backQuery: string): string {
 export function readIcsPayload(raw: unknown): { events: CalEvent[]; back: string } | null {
   if (typeof raw !== "object" || raw === null) return null;
   const { e, b } = raw as { e?: unknown; b?: unknown };
-  if (!Array.isArray(e) || e.length === 0 || e.length > 20) return null;
+  // 시험 하나에 최대 3개(접수 마감, 시험일, 성적 발표)라, 여러 개를 고르면 30개를 넘을 수 있다.
+  if (!Array.isArray(e) || e.length === 0 || e.length > 40) return null;
   const events: CalEvent[] = [];
   for (const row of e) {
     if (!Array.isArray(row) || row.length !== 3) return null;

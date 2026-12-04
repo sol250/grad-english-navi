@@ -1,4 +1,4 @@
-import { ADMISSION_YEARS, ALT_ID, LATER_TERM, buildExams, validTermId } from "@/lib/data";
+import { ADMISSION_YEARS, ALT_ID, buildExams, validTermId } from "@/lib/data";
 import { dbConfigured } from "@/lib/db";
 import { mailConfigured, sendMail } from "@/lib/mail";
 import { baseUrlOf } from "@/lib/reminders";
@@ -63,12 +63,10 @@ export async function POST(request: Request) {
       to: email,
       subject: "[졸업영어 내비] 내 일정 링크가 도착했습니다",
       lines: [
-        "졸업 영어인증 알림을 등록했습니다.",
+        "외국어졸업인증 알림을 등록했습니다.",
         "",
         "아래 링크에서 내 일정을 다시 열고 접수·응시·성적 확인·인증 신청을 체크할 수 있습니다.",
-        termId === LATER_TERM
-          ? "접수 마감 7일 전, 3일 전, 당일과 성적 발표일에 안내합니다."
-          : "접수 마감과 인증 신청 권장일의 7일 전, 3일 전, 당일에 안내합니다.",
+        "마감 3일 전과 당일, 성적 발표일에 안내합니다.",
         "",
         "이 링크는 본인 전용 주소입니다. 다른 사람에게 전달하지 마세요.",
       ],

@@ -2,6 +2,7 @@
 import {
   ALT_PROGRAM_COMMON,
   CRITERIA,
+  MOCK_REGISTER,
   PROCESSING_DAYS,
   SCORE_VALID_YEARS,
   certifyByOf,
@@ -42,6 +43,11 @@ export function formatDate(iso: string): string {
 export function formatDateLong(iso: string): string {
   const d = new Date(iso + "T00:00:00Z");
   return `${d.getUTCFullYear()}.${d.getUTCMonth() + 1}.${d.getUTCDate()}`;
+}
+
+/** 연도를 두 자리로 줄인 날짜 (26.12.27). 좁은 카드에 기간을 한 줄로 쓸 때 쓴다 */
+export function formatDateShortYear(iso: string): string {
+  return formatDateLong(iso).slice(2);
 }
 
 export function dday(today: string, target: string): string {
@@ -294,21 +300,60 @@ export function planNote(plan: ExamPlan, hasDeadline: boolean): string {
   const retakes = rec
     ? plan.feasible.filter((s) => s.registrationDeadline > rec.registrationDeadline).length
     : 0;
+  // 공지된 마지막 회차 뒤에 일정이 더 나올 수 있으면 "마지막 기회"라고 하지 않는다.
   if (retakes > 0) {
-    return `재응시 기회 ${retakes}회 · 마지막 기회 ${plan.last ? formatDate(plan.last.testDate) : ""}`;
+    return plan.notAnnounced
+      ? `재응시 기회 ${retakes}회 · 이후 회차는 공지 전입니다`
+      : `재응시 기회 ${retakes}회 · 마지막 기회 ${plan.last ? formatDate(plan.last.testDate) : ""}`;
   }
-  return "재응시 기회가 없는 마지막 회차입니다";
+  return plan.notAnnounced
+    ? "이후 회차는 아직 공지되지 않았습니다"
+    : "재응시 기회가 없는 마지막 회차입니다";
 }
 
 export type TimelineItem = {
   label: string;
   date: string;
-  /** 날짜 아래 작은 설명. 없으면 빈 글자 */
+  /** 날짜 뒤에 붙는 말 (예: "부터"). 그날부터 할 수 있는 일에 쓴다 */
+  dateSuffix?: string;
+  /** 날짜 아래 작은 설명. 없으면 빈 글자. 줄바꿈(\n)을 넣으면 두 줄로 보인다 */
   hint: string;
   accent?: boolean;
   /** 그 줄에서 바로 갈 수 있는 바깥 페이지 (접수 사이트, 학교 공지) */
   link?: { label: string; url: string };
 };
+
+/**
+ * 교내 모의시험 자동 인증 안내. 공지에 "시험 결과 3~5일 후 일괄 인증처리",
+ * "일주일 내 자동 일괄처리"로 나와 있어 늦은 쪽인 일주일로 안내한다.
+ */
+export const MOCK_AUTO_HINT = "기준 충족 시 일주일 안에 자동 인증 (별도 신청 불필요)";
+
+/**
+ * 인증됐는지 확인하는 방법 (국제어학원 외국어졸업인증제 안내).
+ * 직접 신청한 경우와 모의시험 자동 인증 모두 같은 곳에서 확인한다.
+ */
+export const CERT_CHECK = [
+  // 360px 폰에서 줄마다 한 줄에 들어가는 길이로 나눈다.
+  "학사행정 > 개인별학적사항조회",
+  "졸업관련정보가 ‘인증대상자/인증’이면 완료",
+  "신청 3~5일 뒤에 확인하세요.",
+  "(모의시험은 성적 공개 일주일 뒤)",
+];
+
+/**
+ * 교내 모의시험 신청 안내: 언제 열리는지와 선착순이라는 점. 마감일만 보고 기다리다
+ * 자리가 없어 못 보는 일을 막는다. 규칙을 확인한 회차가 아니면 빈 글자.
+ */
+export function mockRegisterHint(examId: string, deadline: string): string {
+  if (deadline > MOCK_REGISTER.validThrough) return "";
+  const open = addDays(deadline, -MOCK_REGISTER.openDaysBefore);
+  const seats = MOCK_REGISTER.seats[examId];
+  return [
+    `${formatDate(open)} ${MOCK_REGISTER.openTime}부터 · 마감일 ${MOCK_REGISTER.closeTime}까지`,
+    seats ? `선착순 · 시간대별 ${seats}명` : "선착순",
+  ].join("\n");
+}
 
 /** 추천 회차 기준 일정표. 화면과 저장용 이미지가 같은 값을 쓴다. */
 export function timelineItems(
@@ -327,27 +372,35 @@ export function timelineItems(
     label: mock ? "신청 사이트 바로가기" : "접수 사이트 바로가기",
     url: plan.exam.siteUrl,
   };
+  // 수시 응시형이고 기한이 없으면 "가장 빨리 볼 수 있는 날"만 안내한다.
+  // 이때 접수 날짜는 마감이 아니라 오늘 기준으로 계산한 값이라, 마감처럼 보이지 않게 뺀다.
+  const earliest = plan.rolling && !latest;
   // 수시 응시형인데 며칠 전까지 접수해야 하는지 모르면 접수 줄을 넣지 않는다.
-  const hasRegister = !plan.rolling || plan.exam.rolling?.registerLeadDays != null;
+  const hasRegister =
+    !earliest && (!plan.rolling || plan.exam.rolling?.registerLeadDays != null);
   if (hasRegister) {
     items.push({
       label: latest ? "접수 기한" : mock ? "신청 마감" : "접수 마감",
       date: s.registrationDeadline,
-      hint: latest ? "조기 마감될 수 있어 미리 접수 권장" : "",
+      hint: latest
+        ? "조기 마감될 수 있어 미리 접수 권장"
+        : mock
+          ? mockRegisterHint(plan.exam.id, s.registrationDeadline)
+          : "",
       link: site,
     });
   }
   const round = roundLabel(s.round);
   items.push(
     {
-      label: latest ? "응시 기한" : "시험일",
+      label: latest ? "응시 기한" : earliest ? "가장 빠른 응시일" : "시험일",
       date: s.testDate,
       hint: s.altTestDate
         ? `${round ? `${round} · ` : ""}${formatDate(s.testDate)} 또는 ${formatDate(s.altTestDate)} 중 선택`
         : latest
-          ? "이날까지 응시하면 권장일 전에 성적이 나옵니다"
-          : plan.rolling
-            ? "가장 빠른 응시 기준"
+          ? "이날까지 응시하면 권장일까지 성적 발표"
+          : earliest
+            ? "수시 응시 · 원하는 날짜를 고를 수 있습니다"
             : (round ?? ""),
       // 접수 줄이 없는 시험은 여기에 접수 사이트를 단다.
       link: hasRegister ? undefined : site,
@@ -358,12 +411,32 @@ export function timelineItems(
       hint: criterion ? `내 기준 ${criterion}인지 확인` : "기준 충족 여부 확인",
     },
   );
+  // 신청 방법 (국제어학원 "학사행정 신청방법" 공지): 성적표를 인쇄해 사진이나 스캔 파일로 올린다.
+  // TOEFL 은 시행기관 검증이 안 되어 원본을 국제어학원에 따로 낸다.
+  const applyHint = (first: string) =>
+    [
+      first,
+      "학사행정 > 외국어능력졸업인증신청",
+      plan.exam.id === "toefl"
+        ? "성적표 인쇄 후 사진·스캔 파일 첨부\n원본은 국제어학원에 제출"
+        : "성적표 인쇄 후 사진·스캔 파일 첨부",
+    ].join("\n");
   if (certifyBy && applyBy) {
-    if (!mock) {
+    if (!mock && latest) {
+      // 수시 응시의 "늦어도" 일정은 성적이 권장일에 나오므로 권장일을 그대로 보여 준다.
       items.push({
         label: "인증 신청 권장일",
         date: applyBy,
-        hint: "학사행정 > 외국어능력졸업인증신청",
+        hint: applyHint("성적 확인 후 바로 신청 가능"),
+        accent: true,
+      });
+    } else if (!mock) {
+      // 신청은 성적이 나온 날부터 할 수 있다. 권장일(늦어도 이날)은 인증 기한 줄에 적는다.
+      items.push({
+        label: "인증 신청",
+        date: s.scoreReleaseDate,
+        dateSuffix: s.scoreReleaseDate < applyBy ? "부터" : undefined,
+        hint: applyHint("성적 확인 후 바로 신청"),
         accent: true,
       });
     }
@@ -371,17 +444,38 @@ export function timelineItems(
       label: "인증 기한",
       date: certifyBy,
       hint: mock
-        ? "기준 충족 시 3~5일 안에 자동 인증 (별도 신청 불필요)"
-        : "학사안내 기준, 이날까지 인증 완료",
+        ? MOCK_AUTO_HINT
+        : latest
+          ? "학사안내 기준, 이날까지 인증 완료"
+          : `${formatDate(applyBy)}까지 신청 권장`,
       accent: mock,
     });
-  } else {
+  } else if (mock) {
+    // 교내 모의시험은 기준을 넘으면 따로 신청하지 않아도 인증된다.
     items.push({
-      label: "성적 유효기간",
-      date: addYears(s.testDate, SCORE_VALID_YEARS),
-      hint: `시험일로부터 ${SCORE_VALID_YEARS}년 · 이 날짜 전에 인증 신청을 완료해야 합니다`,
+      label: "자동 인증",
+      date: s.scoreReleaseDate,
+      dateSuffix: " 이후",
+      hint: MOCK_AUTO_HINT,
       accent: true,
     });
+  } else {
+    // 기한이 없어도 신청은 성적이 나온 날부터 할 수 있다. 유효기간은 "늦어도 이날"이다.
+    items.push(
+      {
+        label: "인증 신청",
+        date: s.scoreReleaseDate,
+        dateSuffix: "부터",
+        hint: applyHint("성적 확인 후 바로 신청"),
+        accent: true,
+      },
+      {
+        label: "성적 유효기간",
+        date: addYears(s.testDate, SCORE_VALID_YEARS),
+        // 국제어학원 안내: 처리에 시간이 걸려 유효기간 만료 최소 1주일 전에 제출해야 한다.
+        hint: `시험일로부터 ${SCORE_VALID_YEARS}년 · 만료 1주일 전까지 신청`,
+      },
+    );
   }
   return items;
 }
@@ -409,14 +503,26 @@ export function altTimelineItems(p: AltProgram): TimelineItem[] {
     {
       label: "접수 마감",
       date: p.applyTo,
-      hint: ALT_PROGRAM_COMMON.howToApply,
+      // 입금기한이 접수 마감과 같은 날이면 여기에 같이 적는다. 수업 시작 때 내는 것으로 읽히지 않게 한다.
+      hint:
+        p.payBy === p.applyTo
+          ? `${ALT_PROGRAM_COMMON.howToApply}\n수강료 ${ALT_PROGRAM_COMMON.fee}도 이날까지 입금`
+          : ALT_PROGRAM_COMMON.howToApply,
       link: { label: "학교 공지 바로가기", url: p.sourceUrl },
     },
-    { label: "수업 시작", date: p.classFrom, hint: `수강료 ${ALT_PROGRAM_COMMON.fee}` },
+    {
+      label: "수업 시작",
+      date: p.classFrom,
+      hint: p.payBy
+        ? p.payBy === p.applyTo
+          ? ""
+          : `수강료 ${ALT_PROGRAM_COMMON.fee} · ${formatDate(p.payBy)}까지 입금`
+        : `수강료 ${ALT_PROGRAM_COMMON.fee}`,
+    },
     {
       label: "수업 종료",
       date: p.classTo,
-      hint: `${ALT_PROGRAM_COMMON.pass} · 이수 후 인증 확인`,
+      hint: p.note ? `${ALT_PROGRAM_COMMON.pass}\n${p.note}` : `${ALT_PROGRAM_COMMON.pass} · 이수 후 인증 확인`,
       accent: true,
     },
   ];
