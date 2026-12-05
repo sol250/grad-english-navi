@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { AltTimeline, CertCheck, Notice, Timeline } from "@/components/Wizard";
+import { AltTimeline, Notice, Timeline } from "@/components/Wizard";
 import { ALT_ID, altProgramFor, buildExams, termLabel } from "@/lib/data";
 import type { ScheduleData } from "@/lib/db";
 import {
@@ -266,7 +266,6 @@ function Body({
         {saving ? " 저장하는 중…" : ""}
       </p>
 
-      <CertCheck />
       <Notice />
 
       <div className="rounded-2xl border border-slate-200 p-4 text-sm text-slate-600">

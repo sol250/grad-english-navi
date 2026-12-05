@@ -35,7 +35,6 @@ import {
 import type { Choices } from "@/lib/progress";
 import {
   ALT_NOTE,
-  CERT_CHECK,
   altTimelineItems,
   applyChoice,
   criterionFor,
@@ -885,34 +884,21 @@ export default function Wizard() {
                       기한이 지나도 인증은 가능합니다.
                     </>
                   ) : (
-                    <>
-                      인증은 {formatDate(certifyBy)}까지 완료해야 합니다.
-                      <br />
-                      처리 기간을 고려해 {PROCESSING_DAYS}일 전 신청을 권장합니다.
-                    </>
+                    <>처리 기간을 고려해 {PROCESSING_DAYS}일 전 신청을 권장합니다.</>
                   )}
                 </p>
               </div>
             )}
 
-            <div className="rounded-2xl border border-slate-200 px-5 py-4 text-sm leading-relaxed">
-              <p className="font-semibold text-slate-800">이미 기준 점수가 있다면</p>
-              <p className="mt-1 text-slate-600">
+            <Fold title="이미 기준 점수가 있다면">
+              <p className="px-5 pb-4 text-sm leading-relaxed text-slate-600">
                 시험을 다시 보지 않고 바로 인증 신청할 수 있습니다.
                 <br />
                 학사행정 &gt; 외국어능력졸업인증신청
               </p>
-              <p className="mt-1.5 text-slate-600">성적표를 인쇄해 사진·스캔 파일로 올립니다.</p>
-            </div>
+            </Fold>
 
-            <div className="rounded-2xl border border-slate-200 p-5">
-              <p className="text-sm font-semibold text-slate-800">성적 인정 조건</p>
-              <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-relaxed text-slate-600">
-                {SCORE_RULES.map((r) => (
-                  <li key={r}>{r}</li>
-                ))}
-              </ul>
-            </div>
+            <ScoreRules />
 
             <Notice />
             <NavButtons
@@ -929,8 +915,8 @@ export default function Wizard() {
               title="인증 방법을 선택해 주세요"
               sub={
                 hasDeadline
-                  ? `인증 신청 권장일 ${formatDate(applyBy)}까지 성적이 발표되는 회차 기준입니다.\n여러 개를 선택할 수 있습니다.`
-                  : "현재 신청할 수 있는 회차 기준입니다.\n여러 개를 선택할 수 있습니다."
+                  ? `인증 신청 권장일 ${formatDate(applyBy)}까지 성적이 발표되는 회차 기준입니다. 여러 개를 선택할 수 있습니다.`
+                  : "현재 신청할 수 있는 회차 기준입니다. 여러 개를 선택할 수 있습니다."
               }
             />
 
@@ -1253,7 +1239,6 @@ export default function Wizard() {
                 화면을 캡처해 저장해 주세요.
               </p>
             )}
-            {chosenNames.length > 0 && <CertCheck />}
             <Notice />
             <NavButtons
               onBack={() => setStep("exams")}
@@ -1744,7 +1729,6 @@ function CalendarBox({
               일정을 선택해 주세요
             </span>
           )}
-          <p className="mt-2 text-xs text-slate-500">3일 전과 당일에 캘린더 알림이 울립니다.</p>
           {isKakaoTalk() && (
             <p className="mt-3 rounded-xl bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900">
               카카오톡 안에서는 캘린더 파일이 열리지 않을 수 있습니다.
@@ -1991,13 +1975,35 @@ export function AltTimeline({
   );
 }
 
-/** 인증됐는지 확인하는 방법. 신청하고 끝난 줄 알고 확인을 건너뛰지 않게 일정 아래에 둔다. */
-export function CertCheck() {
+/** 접어 두는 상자. 내 기준 화면의 글자를 줄이려고 제목만 보여 주고, 누르면 펼친다. */
+function Fold({ title, children }: { title: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
   return (
-    <div className="rounded-2xl border border-slate-200 px-5 py-4 text-sm leading-relaxed">
-      <p className="font-semibold text-slate-800">인증됐는지 확인하기</p>
-      <p className="mt-1 whitespace-pre-line text-slate-600">{CERT_CHECK.join("\n")}</p>
+    <div className="rounded-2xl border border-slate-200">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex w-full items-center justify-between px-5 py-4 text-left text-sm font-semibold text-slate-800"
+      >
+        {title}
+        <Chevron open={open} className="text-slate-400" />
+      </button>
+      {open && children}
     </div>
+  );
+}
+
+/** 성적 인정 조건 */
+function ScoreRules() {
+  return (
+    <Fold title="성적 인정 조건">
+      <ul className="list-disc space-y-1.5 px-5 pb-5 pl-10 text-sm leading-relaxed text-slate-600">
+        {SCORE_RULES.map((r) => (
+          <li key={r}>{r}</li>
+        ))}
+      </ul>
+    </Fold>
   );
 }
 
