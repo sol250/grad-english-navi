@@ -1309,7 +1309,7 @@ export default function Wizard() {
               <div className="flex flex-col gap-2">
                 <PickRow
                   on={channels.calendar}
-                  title="캘린더에 저장"
+                  title="캘린더에 저장 (휴대폰 권장)"
                   body="마감과 성적 발표 날짜를 내 캘린더에 추가합니다."
                   onClick={() => setChannels((c) => ({ ...c, calendar: !c.calendar }))}
                 />
